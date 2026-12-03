@@ -1,0 +1,63 @@
+using Microsoft.CommandPalette.Extensions;
+using Microsoft.CommandPalette.Extensions.Toolkit;
+using Translate.Core;
+
+namespace Translate.Extension;
+
+internal sealed class UiRuntime : ITranslateUiRuntime
+{
+    internal static readonly TranslationService SharedService = new(() => ConfigurationStore.Load().Engines, ConfigurationStore.ReadSecret);
+    public UiHomeQuery InspectHome(string input)
+    {
+#if TRANSLATE_SIMULATED
+        var q = InputPolicy.Inspect(input, true, true);
+#else
+        var settings = ConfigurationStore.Load();
+        var q = InputPolicy.Inspect(input, settings.AutoPreview, settings.ShortcutEnabled);
+#endif
+        return new(q.Text, q.Action switch
+        {
+            HomeAction.Automatic => UiHomeMode.Automatic, HomeAction.Manual => UiHomeMode.Manual,
+            HomeAction.LongText => UiHomeMode.LongText, HomeAction.ChooseDirection => UiHomeMode.ChooseDirection,
+            _ => UiHomeMode.Hidden,
+        }, FromTarget(q.Target));
+    }
+    private static UiTarget? FromTarget(TargetLanguage? target) => target switch
+    {
+        TargetLanguage.SimplifiedChinese => UiTarget.SimplifiedChinese, TargetLanguage.English => UiTarget.English, _ => null,
+    };
+    public UiTarget? Detect(string text) => FromTarget(InputPolicy.Detect(text));
+    public IReadOnlyList<UiEngine> AvailableEngines
+    {
+        get
+        {
+#if TRANSLATE_SIMULATED
+            return [];
+#else
+            return Enum.GetValues<EngineId>().Where(x => SharedService.ConfigurationIssue(x) == null)
+                .Select(x => new UiEngine(x.ToString(), x == EngineId.Baidu ? "百度" : "AI")).ToArray();
+#endif
+        }
+    }
+    public async Task<UiTranslation> TranslateAsync(string text, UiTarget target, string? onlyEngineId, CancellationToken token)
+    {
+#if TRANSLATE_SIMULATED
+        await Task.Delay(1000, token).ConfigureAwait(false);
+        return new(true, "等待输入", "Mock", "开发测试 · 本机模拟", "");
+#else
+        var lang = target == UiTarget.English ? TargetLanguage.English : TargetLanguage.SimplifiedChinese;
+        try
+        {
+            TranslationResult r;
+            if (onlyEngineId is null) r = await SharedService.TranslateAsync(text, lang, token).ConfigureAwait(false);
+            else if (Enum.TryParse<EngineId>(onlyEngineId, out var id) && Enum.IsDefined(id))
+                r = await SharedService.OnlyAsync(id, text, lang, token).ConfigureAwait(false);
+            else return new(false, "", "", "", "未找到所选引擎。");
+            return new(true, r.Text, r.Engine.ToString(), r.Source, "");
+        }
+        catch (TranslationException e) { return new(false, "", "", "", e.Message); }
+#endif
+    }
+    private readonly Lazy<IContentPage> _settingsPage = new(() => new EmbeddedSettingsPage(SharedService));
+    public IContentPage CreateSettingsPage() => _settingsPage.Value;
+}

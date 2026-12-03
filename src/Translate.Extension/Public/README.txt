@@ -1,0 +1,1 @@
+Translate · PowerToys Command Palette

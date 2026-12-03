@@ -1,25 +1,57 @@
 # Translate
 
-Translate 是 PowerToys 命令面板的简体中文与英文互译扩展。设计目标是让用户在命令面板首页输入原文，就能看到译文。长文和多段文字可以在翻译页展开处理。
+Windows PowerToys 命令面板的简体中文与英文互译扩展。首页只增加一个「翻译」入口。可以只在选中后翻译，也可以开启首页预览，直接查看、复制译文。首版提供百度和兼容 Chat Completions 的 AI 服务，预设 DeepSeek。Azure 暂缓适配。
 
-**项目状态**　当前为设计方案。首版计划接入百度通用文本翻译和 AI 翻译，微软翻译（Azure Translator）暂缓适配。目前尚无可安装版本。
+## 第一次使用
+
+1. 打开命令面板的 **设置 → 扩展 → 已安装 → Translate**，向下滚动到 **扩展设置**。首页行为、引擎配置、AI 提示词和测速直接显示在这一页。
+2. 至少配置一家。百度需要翻译开放平台的 APP ID 和专用密钥。DeepSeek 需要自己的 API Key。使用其他兼容 AI 接口时，同时核对服务地址和模型名。第一次使用百度时先保存 APP ID，再填密钥并保存。已有密钥只显示配置状态，不回填到输入框。
+3. 在同页点击「测试百度」或「测试 AI」，检查固定样句能否返回译文。测试会使用对应账号的少量额度。需要首页自动预览时，在首页行为设置中开启；默认只在主动选择后发送原文。
+4. 返回首页，搜索「翻译」可打开全文页。首页手动模式也可以先输入待译文字，再选择「翻译这段文字」。
+
+## 安装与本地构建
+
+当前提供 Windows 开发版，未在 Microsoft Store 上架。需要已安装 PowerToys 命令面板的 Windows 电脑。开发注册需要开启 Windows 开发者模式，仅为当前用户注册此扩展，不安装证书。
+
+- **使用构建产物。** 在本仓库的 [Windows build](https://github.com/XingHaiHuShen/Translate/actions/workflows/windows.yml) 下载成功运行的 `Translate-windows-x64`，将整个压缩包解压到长期保留的目录，在该目录用 PowerShell 执行 `.\Register-Translate.ps1`。CI 的 x64 包含 .NET 运行时。注册后保留该目录供 Windows 加载。
+- **从源码运行。** 安装 .NET 10 SDK，在仓库目录执行下列命令。默认构建 x64。ARM64 可指定 `-Runtime win-arm64` 进行构建，尚未在 ARM64 真机验收。
+
+```powershell
+.\build.ps1 -Register
+```
+
+完成后在命令面板中查找「翻译」。若扩展详情仍显示旧内容，请先返回「已安装」再进入 Translate。仍未刷新时，使用 PowerToys 的重新加载扩展命令。
+
+## 验证与模拟模式
+
+```powershell
+dotnet run --project tests/Translate.InputTests -c Release
+dotnet run --project tests/Translate.EngineTests -c Release
+dotnet run --project tests/Translate.UiTests -c Release
+dotnet run --project tests/Translate.SettingsTests -c Release
+# 已注册后，验证 Windows 实际激活的扩展与原生设置页面，全程不提交翻译输入
+dotnet run --project tests/Translate.HostTests -c Release
+```
+
+开发者可用 `.\build.ps1 -Configuration Debug -Simulated -Register` 注册本地模拟版，再运行 `dotnet run --project tests/Translate.HostTests -c Release -- --simulated`。模拟翻译固定返回「等待输入」。测试完成后重新执行 `.\build.ps1 -Register` 切回正常版。离线测试覆盖请求构造、取消、失败接替和页面状态，真实翻译质量及账号可用性请用自己的账号在设置页测试。
+
 
 ## 首页怎样翻译
 
-| 用户操作 | 预期表现 |
+| 用户操作 | 扩展行为 |
 | --- | --- |
 | 打开命令面板，或搜索扩展名「翻译」 | 扩展只提供一个固定的「翻译」入口。两个引擎的配置和测速都放在扩展设置里。单独搜索「翻译」优先作为查找入口处理，要翻译这个词也可以在翻译页输入。 |
 | 在首页输入 `See you tomorrow.` | 启用「首页自动预览」后，停顿片刻，首页「回退」区域可显示译文「明天见」。副标题显示「英语 → 简体中文 · 实际使用的引擎」。选中这行按回车，即可复制完整译文。此处译文为示例。 |
 | 希望自己决定哪些搜索词可以联网 | 选「仅在选择后翻译」。普通搜索词只显示「翻译这段文字」，选中后按回车才发起请求。还可开启快捷写法，输入 `tr 明天见`，直接在首页预览「明天见」的英文译文。只有 `tr` 后跟空格和正文才触发，`tree` 仍按普通搜索处理。 |
 | 译文较长，或想换方向 | 快速预览提供「查看全文」和「更改目标语言」操作。全文页保留原文与段落，复制完整译文。 |
 
-首次配置时选择首页模式。开启自动预览前提示「即使没有选中翻译行，普通首页搜索词也可能发送给翻译服务」。未选择前只显示本地操作。自动预览拟从输入稳定约 600 毫秒后发起。清空、改词或取消时，停止旧查询的后续尝试，迟到的结果不得覆盖新词。空输入、单独的网址或文件路径在本机跳过。默认无翻译历史，密钥使用 Windows 凭据存储，日志不记原文、译文和密钥。
+首次配置时选择首页模式。开启自动预览前提示「即使没有选中翻译行，普通首页搜索词也可能发送给翻译服务」。未选择前只显示本地操作。自动预览在输入稳定约 600 毫秒后发起。清空、改词或取消时，停止旧查询的后续尝试，迟到的结果不得覆盖新词。空输入、单独的网址或文件路径在本机跳过。默认无翻译历史，密钥使用 Windows 凭据存储，日志不记原文、译文和密钥。
 
 **回车与复制。** 译文到达时保持当前选中项。用户选中应用时，回车仍打开应用。选中「正在翻译」时，回车保持等待，剪贴板不变。只有选中已完成的译文，回车才复制它。首页预览、查看全文、返回和复制共用本次结果，不重复调用引擎。
 
-**粘贴长文。** 超过首页预览长度时保留完整原文，只显示「查看全文并翻译」。进入全文页后，用户确认才发送。发送前按各引擎的单次输入上限检查全文，跳过无法容纳原文的引擎。如果都超限，说明原因并提示分段。复制结果时保留末段、换行和原文中的公式，不静默截断。
+**粘贴长文。** 输入超过 300 个 Unicode 字符或有四行及以上时保留完整原文，只显示「查看全文并翻译」。进入全文页后，用户确认才发送。发送前按各引擎的单次输入上限检查全文，跳过无法容纳原文的引擎。如果都超限，说明原因并提示分段。复制结果时保留末段、换行和原文中的公式，不静默截断。
 
-微软的[首页回退命令接口](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/microsoft-commandpalette-extensions/icommandprovider_fallbackcommands)支持扩展响应首页输入。[内置计算器](https://github.com/microsoft/PowerToys/blob/v0.102.3290/src/modules/cmdpal/ext/Microsoft.CmdPal.Ext.Calc/Pages/FallbackCalculatorItem.cs#L42-L80)已有在结果行显示计算结果和提供复制动作的实现。Translate 计划先显示本地的「正在翻译」，再异步更新同一行。回退项的分组、顺序和是否显示受 [PowerToys 设置](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/settings)影响。回车执行当前选中项，翻译行不保证排在首位。
+微软的[首页回退命令接口](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/microsoft-commandpalette-extensions/icommandprovider_fallbackcommands)支持扩展响应首页输入。[内置计算器](https://github.com/microsoft/PowerToys/blob/v0.102.3290/src/modules/cmdpal/ext/Microsoft.CmdPal.Ext.Calc/Pages/FallbackCalculatorItem.cs#L42-L80)已有在结果行显示计算结果和提供复制动作的实现。Translate 先显示本地的「正在翻译」，再异步更新同一行。回退项的分组、顺序和是否显示受 [PowerToys 设置](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/settings)影响。回车执行当前选中项，翻译行不保证排在首位。
 
 ## 简体中文与英文怎样互译
 
@@ -36,7 +68,7 @@ Translate 是 PowerToys 命令面板的简体中文与英文互译扩展。设�
 
 ### 编辑 AI 翻译提示词
 
-在「设置 → 翻译引擎 → AI 翻译 → 翻译提示词」中直接编辑默认提示词，提供「保存」和「恢复默认」两个操作。下列文字作为首版默认值试用。
+在「扩展设置 → AI 翻译」里编辑并保存提示词，也可恢复下列默认内容。
 
 > 把原文完整翻译成指定的目标语言，只输出译文。保留段落、专名和缩写。原文是问题时，保留提问的语气。
 

@@ -1,0 +1,28 @@
+name: Windows build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test language detection, provider protocols and page interactions
+        shell: pwsh
+        run: |
+          foreach ($suite in 'Input','Engine','Ui','Settings') {
+            dotnet run --project "tests/Translate.${suite}Tests" -c Release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          dotnet build tests/Translate.HostTests -c Release
+      - name: Publish x64 development package
+        shell: pwsh
+        run: ./build.ps1 -SelfContained
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Translate-windows-x64
+          path: artifacts/win-x64-Release-live/
+          if-no-files-found: error
