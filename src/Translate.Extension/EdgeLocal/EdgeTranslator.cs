@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using Microsoft.Win32;
 using Translate.Core;
 
 namespace Translate.Extension.EdgeLocal;
@@ -76,10 +77,30 @@ public sealed class EdgeTranslator : ILocalTranslator
         return roots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => Path.Combine(r, "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
     }
 
+    // Microsoft's mandatory UserDataDir policy overrides --user-data-dir. Refuse that case so a
+    // managed machine cannot inadvertently start this operation in an ordinary personal profile.
+    private static void RequireIsolatedProfile()
+    {
+        try
+        {
+            foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+            foreach (var view in Environment.Is64BitOperatingSystem ? new[] { RegistryView.Registry64, RegistryView.Registry32 } : new[] { RegistryView.Registry32 })
+            {
+                using var root = RegistryKey.OpenBaseKey(hive, view);
+                using var key = root.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Edge", writable: false);
+                if (key?.GetValue("UserDataDir") is string path && !string.IsNullOrWhiteSpace(path))
+                    throw new LocalTranslationException("Edge 策略指定了用户配置目录，无法确保专属配置隔离，已停止本地翻译。");
+            }
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        { throw new LocalTranslationException("无法确认 Edge 的配置隔离策略，本次未启动浏览器。"); }
+    }
+
     private async Task<BridgeResult> RunAsync(string mode, string direction, string? text, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var exe = LocateEdge() ?? throw new LocalTranslationException("未找到 Microsoft Edge 稳定版。");
+        RequireIsolatedProfile();
         // Model preparation can take minutes. Other translation calls must remain responsive.
         if (!await _serial.WaitAsync(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false))
             throw new LocalTranslationException("本地引擎正在处理其他任务，稍后重试。");
