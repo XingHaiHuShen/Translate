@@ -18,6 +18,7 @@ if($Register) {
   # in a separate directory and only then replace the registration.
   $files = @(Get-ChildItem $root -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' } | Sort-Object FullName)
   $hashes = ($files | ForEach-Object { $_.FullName.Substring($root.Length) + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) -join '|'
+  $hashes += (Get-FileHash -LiteralPath $PSCommandPath).Hash + (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'tools\Register-Translate.ps1')).Hash
   $sha=[System.Security.Cryptography.SHA256]::Create()
   try { $tag=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hashes + $SelfContained.IsPresent))).Replace('-','')).Substring(0,12) } finally { $sha.Dispose() }
   $out = Join-Path $PSScriptRoot "artifacts\registered\$label-$tag"
