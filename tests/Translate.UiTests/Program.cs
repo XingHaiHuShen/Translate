@@ -33,13 +33,13 @@ internal static class Program
 
         Query(Original);
         await Task.Delay(680);
-        Check(runtime.Calls.IsEmpty && home.Title == "翻译这段文字", "manual mode stays local");
+        Check(runtime.Calls.IsEmpty && home.Title == "翻译此文本", "manual mode stays local");
         Primary().Invoke(null);
         var original = await runtime.Call(0);
         Primary().Invoke(null);
         Check(runtime.Calls.Count == 1 && runtime.Clipboard == null, "Enter on pending row neither starts a second request nor copies");
         original.Succeed(Reply);
-        await Until(() => home.Title == "Done" && home.MoreCommands.Any(c => ((ICommandContextItem)c).Title == "用B重译这一次"));
+        await Until(() => home.Title == "Done" && home.MoreCommands.Any(c => ((ICommandContextItem)c).Title == "用B重译"));
         var oldCopy = Primary();
         var full = (IContentPage)Action("查看全文");
         var form = Card(full);
@@ -55,7 +55,7 @@ internal static class Program
         Check(alternate.Engine == "B" && alternate.Source == Original && alternate.Target == original.Target, "explicit alternate receives original source and direction");
         alternate.Succeed("Alternate");
         await Until(() => home.Title == "Alternate" && home.Subtitle.Contains("B")
-            && home.MoreCommands.Any(c => ((ICommandContextItem)c).Title == "用A重译这一次"));
+            && home.MoreCommands.Any(c => ((ICommandContextItem)c).Title == "用A重译"));
         ((IInvokableCommand)Action("重译")).Invoke(null);
         var failed = await runtime.Call(2);
         failed.Fail();
@@ -77,7 +77,7 @@ internal static class Program
         Check(home.Title == "Latest" && runtime.Clipboard == "Latest", "late response cannot replace current title or copied result");
 
         Query("long");
-        Check(home.Title == "查看全文并翻译", "long input offers full view");
+        Check(home.Title == "查看全文", "long input offers full view");
         var longForm = Card((IContentPage)home.Command);
         Check(runtime.Calls.Count == 5, "opening the long draft creates zero requests");
         longForm.SubmitForm("""{"source":"long","direction":"auto"}""", """{"action":"submit"}""");

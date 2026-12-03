@@ -13,7 +13,7 @@ internal sealed record ModelState(string Ez, string Ze)
     internal bool NeedsPreparation => Ez != "available" && Ze != "available";
     internal string Summary => $"英文 → 简体中文：{Describe(Ez)}，简体中文 → 英文：{Describe(Ze)}";
     internal static string Describe(string state) => state switch
-    { "available" => "已就绪", "downloadable" => "待下载", "downloading" => "正在下载", "missing" => "浏览器未提供接口", _ => "不可用" };
+    { "available" => "已就绪", "downloadable" => "待下载", "downloading" => "下载中", "missing" => "当前 Edge 不支持", _ => "不可用" };
 }
 internal sealed record BridgeResult(ModelState State, string Code, string Text);
 

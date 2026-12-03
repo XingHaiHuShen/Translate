@@ -17,17 +17,17 @@ internal static class ProfileOrigin
         {
             var raw = File.ReadAllText(file);
             if (!int.TryParse(raw.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1024 or > 65535)
-                throw new LocalTranslationException("已保存的本地地址无效。请检查专属配置中的 origin-port 文件。");
+                throw new LocalTranslationException("已保存的端口无效，请检查配置目录中的 origin-port 文件。");
             try
             {
                 // HTTP.sys can let disjoint prefixes share a port. We want this origin exclusively.
                 if (IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port &&
                     (IPAddress.IsLoopback(e.Address) || e.Address.Equals(IPAddress.Any) || e.Address.Equals(IPAddress.IPv6Any))))
-                    throw new LocalTranslationException("专属回环端口正被其他监听器使用，本次未启动浏览器。关闭冲突后重试。");
+                    throw new LocalTranslationException("本地端口已被占用，请释放后重试。");
                 return new LoopbackPage(mode, direction, text, port);
             }
             catch (Exception ex) when (ex is HttpListenerException or NetworkInformationException or System.Net.Sockets.SocketException)
-            { throw new LocalTranslationException("专属回环端口当前无法使用。请检查端口占用或系统策略后重试，翻译地址保持不变。"); }
+            { throw new LocalTranslationException("无法使用已保存的本地端口，请检查端口占用和系统策略。"); }
         }
         var page = new LoopbackPage(mode, direction, text);
         try

@@ -13,7 +13,7 @@ public sealed record UiEngine(string Id, string Name, Guid Revision = default, E
 {
     public bool Matches(Guid revision, EngineProfile? saved) =>
         Profile is not null && saved is not null && Id == saved.Id && Revision == revision && Profile == saved;
-    public const string ChangedMessage = "引擎配置已更改。请在更新后的列表中重新选择，原译文已保留。";
+    public const string ChangedMessage = "引擎配置已变，请重新选择。原译文已保留。";
 }
 
 public interface ITranslateUiRuntime

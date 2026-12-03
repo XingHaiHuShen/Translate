@@ -46,7 +46,7 @@ internal sealed class UiRuntime : ITranslateUiRuntime
     {
 #if TRANSLATE_SIMULATED
         await Task.Delay(1000, token).ConfigureAwait(false);
-        return new(true, "等待输入", "Mock", "开发测试 · 本机模拟", "");
+        return new(true, "等待输入", "Mock", "本机模拟", "");
 #else
         var lang = target == UiTarget.English ? TargetLanguage.English : TargetLanguage.SimplifiedChinese;
         try

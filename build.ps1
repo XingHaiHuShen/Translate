@@ -13,12 +13,14 @@ $flavor = if($Simulated){'simulated'}else{'live'}
 $label = "$Runtime-$Configuration-$flavor"
 $root = Join-Path $PSScriptRoot 'src'
 $project = Join-Path $root 'Translate.Extension\Translate.Extension.csproj'
+$licenseFiles = @('LICENSE', 'THIRD-PARTY-NOTICES.md')
 if($Register) {
   # Windows may lock the DLLs of a registered extension. Publish updated sources
   # in a separate directory and only then replace the registration.
   $files = @(Get-ChildItem $root -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' } | Sort-Object FullName)
   $hashes = ($files | ForEach-Object { $_.FullName.Substring($root.Length) + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) -join '|'
   $hashes += (Get-FileHash -LiteralPath $PSCommandPath).Hash + (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'tools\Register-Translate.ps1')).Hash
+  foreach ($name in $licenseFiles) { $hashes += (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $name)).Hash }
   $sha=[System.Security.Cryptography.SHA256]::Create()
   try { $tag=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hashes + $SelfContained.IsPresent))).Replace('-','')).Substring(0,12) } finally { $sha.Dispose() }
   $out = Join-Path $PSScriptRoot "artifacts\registered\$label-$tag"
@@ -35,6 +37,11 @@ if ($Register -and $current -and $current.InstallLocation -eq $out -and (Test-Pa
 }
 dotnet publish $project -c $Configuration -r $Runtime --self-contained $standalone "-p:TranslateSimulated=$flag" -o $out
 if($LASTEXITCODE -ne 0){ throw 'dotnet publish failed.' }
+foreach ($name in $licenseFiles) {
+  $original = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $name)).Hash
+  $published = (Get-FileHash -LiteralPath (Join-Path $out $name)).Hash
+  if ($original -ne $published) { throw "Published $name differs from the repository." }
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\Register-Translate.ps1') -Destination $out
 if($Register){
   & (Join-Path $out 'Register-Translate.ps1')

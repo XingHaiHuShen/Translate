@@ -10,7 +10,8 @@
     <CsWinRTAotOptimizerEnabled>OptIn</CsWinRTAotOptimizerEnabled>
     <PublishTrimmed>false</PublishTrimmed>
     <DefineConstants Condition="'$(TranslateSimulated)' == 'true' and '$(Configuration)' == 'Debug'">$(DefineConstants);TRANSLATE_SIMULATED</DefineConstants>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
@@ -19,6 +20,7 @@
     <PackageReference Include="Shmuelie.WinRTServer" Version="2.1.1" />
     <ProjectReference Include="../Translate.Core/Translate.Core.csproj" />
     <EmbeddedResource Include="EdgeLocal/bridge.html" LogicalName="Translate.EdgeLocal.bridge.html" />
+    <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets/*.png;AppxManifest.xml;Public/*.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

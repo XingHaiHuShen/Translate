@@ -34,7 +34,7 @@ internal sealed class TranslationSession(ITranslateUiRuntime runtime, string tex
             if (_active is null) return;
             source = _active;
             _active = null;
-            _state = _state with { Busy = false, Message = "已取消本次翻译。" };
+            _state = _state with { Busy = false, Message = "已取消翻译。" };
         }
         try { source.Cancel(); }
         catch (ObjectDisposedException) { /* A completed operation already released the token. */ }
@@ -55,7 +55,7 @@ internal sealed class TranslationSession(ITranslateUiRuntime runtime, string tex
             if (!result.Success) error = result.Error;
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { }
-        catch (Exception) { error = "翻译失败。请检查引擎配置后重试。"; }
+        catch (Exception) { error = "翻译失败，请检查引擎设置。"; }
         finally
         {
             bool current;
@@ -67,7 +67,7 @@ internal sealed class TranslationSession(ITranslateUiRuntime runtime, string tex
                     _active = null;
                     _state = _state with { Busy = false,
                         Result = result is { Success: true } ? result : _state.Result,
-                        Message = result is { Success: true } ? "" : string.IsNullOrWhiteSpace(error) ? "未收到可用译文。" : error };
+                        Message = result is { Success: true } ? "" : string.IsNullOrWhiteSpace(error) ? "未收到译文。" : error };
                 }
             }
             source.Dispose();

@@ -22,10 +22,10 @@ public sealed partial class TranslateCommandsProvider : CommandProvider
         _settings = runtime.CreateSettingsPage();
         if (_settings is Command settingsCommand) settingsCommand.Id = "translate.settings";
         _page = new TranslationPage(runtime, new TranslationSession(runtime, "", null))
-            { Id = "translate.open", Name = "打开", Title = "中英全文翻译" };
+            { Id = "translate.open", Name = "打开", Title = "全文翻译" };
         _home = new TranslationFallback(runtime);
-        _commands = [new CommandItem(_page) { Title = "翻译", Subtitle = "Translate · 简体中文与英文互译", Icon = Icon,
-            MoreCommands = [new CommandContextItem(_settings) { Title = "翻译设置与测速" }] }];
+        _commands = [new CommandItem(_page) { Title = "翻译", Subtitle = "简体中文 ↔ 英文", Icon = Icon,
+            MoreCommands = [new CommandContextItem(_settings) { Title = "翻译设置" }] }];
         Settings = new ExtensionSettingsLink(_settings);
     }
 

@@ -70,7 +70,7 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
             catch (DirectoryNotFoundException) { }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
             {
-                LoadWarning = $"无法读取原设置，已关闭所有翻译引擎，原文件保持不变。请备份并修复或移走 {FilePath}，然后重新打开设置。";
+                LoadWarning = $"设置读取失败，所有引擎已停用。请先备份 {FilePath}，修复或移走原文件后重新打开设置。";
                 _cachedJson = null;
                 return _current = new ExtensionConfig
                 {
@@ -103,7 +103,7 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
             bool acquired;
             try { acquired = writer.WaitOne(TimeSpan.FromSeconds(3)); }
             catch (AbandonedMutexException) { acquired = true; }
-            if (!acquired) throw new ConfigurationConflict("另一窗口正在保存设置，请稍后再试。");
+            if (!acquired) throw new ConfigurationConflict("另一窗口正在保存，请稍后再试。");
             try { config = SaveWhileLocked(config, expectedRevision, secretProfileId, secretChange); }
             finally { writer.ReleaseMutex(); }
         }
@@ -117,7 +117,7 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
         var previous = Load();
         if (LoadWarning != null) throw new ConfigurationConflict(LoadWarning);
         if (previous.Revision != expectedRevision)
-            throw new ConfigurationConflict("设置已更新，请查看当前配置后重新操作。");
+            throw new ConfigurationConflict("设置已更新，请核对后重试。");
         var profiles = config.Engines.GetProfiles();
         // Normalize the legacy schema on the next explicit save. Do not duplicate
         // removed profiles' old endpoints/prompts in legacy properties.
@@ -134,7 +134,7 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
         {
             var p = profiles.SingleOrDefault(p => p.Id == secretProfileId);
             var binding = p == null ? null : TranslationService.CredentialBinding(p);
-            if (p == null || binding == null) throw new ArgumentException("请先保存此实例的账号或服务地址。");
+            if (p == null || binding == null) throw new ArgumentException("请先保存账号或服务地址。");
             updates[(p.Kind, binding)] = secretChange.Length == 0 ? null : secretChange;
         }
         Directory.CreateDirectory(directoryPath);
@@ -163,7 +163,7 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
                 try { setSecret(entry.Engine, entry.Binding, entry.Value); }
                 catch (Win32Exception) { restored = false; }
             }
-            if (!restored) throw new IOException("无法还原部分凭据，请重新填写受影响的密钥。");
+            if (!restored) throw new IOException("部分密钥未能恢复，请重新填写。");
             throw;
         }
         finally

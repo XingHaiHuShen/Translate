@@ -21,7 +21,7 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
     private Section _section;
     private int _generation, _refreshQueued;
     private bool _testing = false, _checking = false, _confirmDelete;
-    private string _report = "", _edgeStatus = "尚未检查此设备的翻译模型。";
+    private string _report = "", _edgeStatus = "尚未检查语言包。";
     private string? _aiId;
     private (string Mode, string Shortcut)? _homeDraft;
 
@@ -33,12 +33,12 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
         Func<CancellationToken, Task<string>>? checkLocal = null, Func<CancellationToken, Task<string>>? prepareLocal = null)
     {
         _service = service; _store = store;
-        _checkLocal = checkLocal ?? (_ => Task.FromResult("此运行环境未接入本地模型。"));
-        _prepareLocal = prepareLocal ?? (_ => Task.FromResult("此运行环境未接入模型准备功能。"));
-        Id = "translate.settings"; Name = "翻译设置与测速"; Title = Name;
+        _checkLocal = checkLocal ?? (_ => Task.FromResult("本机无法检查语言包。"));
+        _prepareLocal = prepareLocal ?? (_ => Task.FromResult("本机无法准备语言包。"));
+        Id = "translate.settings"; Name = "翻译设置"; Title = Name;
         Icon = new IconInfo("\uE713");
-        _navigation = new UiCard([UiCard.Label("Translate 设置", true), UiCard.Label("切换分组前，请先保存当前修改。")],
-            [Btn("home", "首页与顺序"), Btn("baidu", "百度"), Btn("ai", "AI 配置"), Btn("edge", "Edge 本地"), Btn("test", "引擎测速")],
+        _navigation = new UiCard([UiCard.Label("切换前请先保存修改。")],
+            [Btn("home", "首页与排序"), Btn("baidu", "百度"), Btn("ai", "AI 配置"), Btn("edge", "Edge 本地"), Btn("test", "测速")],
             (action, _) =>
             {
                 Section? target = action switch { "home" => Section.Home, "baidu" => Section.Baidu, "ai" => Section.Ai, "edge" => Section.Edge, "test" => Section.Test, _ => null };
@@ -107,7 +107,7 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
     private static object Toggle(string id, string title, bool on) => new { type = "Input.Toggle", id, title, valueOn = "on", valueOff = "off", value = on ? "on" : "off" };
     private static object Choice(string id, string label, string value, params (string Value, string Title)[] items) =>
         new { type = "Input.ChoiceSet", id, label, value, style = "compact", choices = items.Select(x => new { title = x.Title, value = x.Value }).ToArray() };
-    private static string Destination(EngineProfile p) => p.Kind switch { EngineId.Ai => TranslationService.GetAiOrigin(p.AiBaseUrl) ?? "地址未配置", EngineId.Baidu => "https://fanyi-api.baidu.com", _ => "本机设备" };
+    private static string Destination(EngineProfile p) => p.Kind switch { EngineId.Ai => TranslationService.GetAiOrigin(p.AiBaseUrl) ?? "未设置地址", EngineId.Baidu => "https://fanyi-api.baidu.com", _ => "本机" };
 
     private UiCard BuildEditor(Section section, int generation, ExtensionConfig config)
     {
@@ -118,12 +118,12 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
         switch (section)
         {
             case Section.Home:
-                body.Add(Heading("首页与引擎顺序"));
-                body.Add(Choice("mode", "普通首页搜索词", _homeDraft?.Mode ?? (config.AutoPreview ? "auto" : "manual"), ("manual", "仅在选择后翻译"), ("auto", "停顿后自动预览")));
-                body.Add(UiCard.Label("自动预览会把停顿后的普通搜索词发送给翻译服务。"));
-                body.Add(Toggle("shortcut", "允许 tr 空格 原文 直接预览", _homeDraft is { } d ? d.Shortcut == "on" : config.ShortcutEnabled));
+                body.Add(Heading("首页翻译"));
+                body.Add(Choice("mode", "翻译时机", _homeDraft?.Mode ?? (config.AutoPreview ? "auto" : "manual"), ("manual", "手动翻译"), ("auto", "自动预览")));
+                body.Add(UiCard.Label("自动预览可能将普通搜索词发给云端引擎。"));
+                body.Add(Toggle("shortcut", "输入「tr 原文」直接翻译", _homeDraft is { } d ? d.Shortcut == "on" : config.ShortcutEnabled));
                 body.Add(Heading("引擎优先级"));
-                body.Add(UiCard.Label("按从上到下的顺序尝试已启用的引擎。移动后立即生效，首页选项仍由「保存首页设置」保存。"));
+                body.Add(UiCard.Label("引擎失败时，按顺序将原文交给下一个已启用的引擎。排序立即生效。"));
                 for (int i = 0; i < list.Length; i++)
                 {
                     var item = list[i]; var buttons = new List<object>();
@@ -134,19 +134,19 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
                 }
                 if (list.Length > 1)
                 {
-                    body.Add(Choice("moveId", "直接移动引擎", list[0].Id, list.Select(p => (p.Id, p.Name)).ToArray()));
+                    body.Add(Choice("moveId", "要移动的引擎", list[0].Id, list.Select(p => (p.Id, p.Name)).ToArray()));
                     body.Add(Choice("movePosition", "目标位置", "1", Enumerable.Range(1, list.Length).Select(i => (i.ToString(), $"第 {i} 位")).ToArray()));
-                    body.Add(Row(Btn("move", "移到所选位置")));
+                    body.Add(Row(Btn("move", "移动")));
                 }
-                actions.Add(Btn("save", "保存首页设置")); break;
+                actions.Add(Btn("save", "保存")); break;
             case Section.Baidu:
                 profile = list.FirstOrDefault(p => p.Kind == EngineId.Baidu);
                 if (profile != null)
                 {
-                    body.Add(Heading("百度通用文本翻译")); body.Add(Toggle("enabled", "启用百度", profile.Enabled));
-                    body.Add(Input("account", "百度 APP ID", profile.BaiduAppId)); body.Add(Toggle("advanced", "已开通百度高级版或更高版本", profile.BaiduAdvanced));
-                    body.Add(UiCard.Label("原文发送到 fanyi-api.baidu.com。更换 APP ID 时先保存账号，再填写新密钥。"));
-                    AddSecret(body, actions, keyId, profile); actions.Add(Btn("test-this", "测试此引擎"));
+                    body.Add(Heading("百度翻译")); body.Add(Toggle("enabled", "启用", profile.Enabled));
+                    body.Add(Input("account", "APP ID", profile.BaiduAppId)); body.Add(Toggle("advanced", "已开通高级版或以上版本", profile.BaiduAdvanced));
+                    body.Add(UiCard.Label("原文发送至 fanyi-api.baidu.com。"));
+                    AddSecret(body, actions, keyId, profile); actions.Add(Btn("test-this", "测速（可能计费）"));
                 }
                 break;
             case Section.Ai:
@@ -155,39 +155,39 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
                 body.Add(Heading("AI 配置"));
                 if (ais.Length > 1)
                 {
-                    body.Add(Choice("selectedAi", "选择要编辑的配置", profile!.Id, ais.Select(p => (p.Id, p.Name)).ToArray()));
-                    body.Add(Row(Btn("select-ai", "打开所选配置"), Btn("add-ai", "添加 AI 配置")));
+                    body.Add(Choice("selectedAi", "选择配置", profile!.Id, ais.Select(p => (p.Id, p.Name)).ToArray()));
+                    body.Add(Row(Btn("select-ai", "编辑"), Btn("add-ai", "添加配置")));
                 }
-                else body.Add(Row(Btn("add-ai", "添加 AI 配置")));
-                if (profile == null) { body.Add(UiCard.Label("尚无 AI 配置。添加后可填写服务地址、模型和密钥。")); break; }
+                else body.Add(Row(Btn("add-ai", "添加配置")));
+                if (profile == null) { body.Add(UiCard.Label("暂无配置。")); break; }
                 body.Add(Input("name", "配置名称", profile.Name)); body.Add(Toggle("enabled", "启用此配置", profile.Enabled));
-                body.Add(Input("endpoint", "兼容 Chat Completions 的 HTTPS 服务地址", profile.AiBaseUrl));
+                body.Add(Input("endpoint", "服务地址（HTTPS，兼容 Chat Completions）", profile.AiBaseUrl));
                 body.Add(Input("model", "模型名", profile.AiModel));
-                body.Add(UiCard.Label("更换服务域名或端口时先保存地址，再为此配置输入密钥。"));
                 AddSecret(body, actions, keyId, profile);
-                body.Add(Input("prompt", "此配置的翻译提示词", profile.AiPrompt, true));
-                body.Add(Row(Btn("reset", "恢复默认提示词并保存本组"), Btn("test-this", "测试此配置")));
-                body.Add(_confirmDelete ? UiCard.Label($"将移除「{profile.Name}」及其专用密钥。其他实例保持原样。") : UiCard.Label("删除后，此配置会从优先级列表和测速页移除。"));
-                body.Add(_confirmDelete ? Row(Btn("delete-confirm", "确认删除此配置"), Btn("delete-cancel", "取消删除")) : Row(Btn("delete", "删除此配置")));
+                body.Add(Input("prompt", "翻译提示词", profile.AiPrompt, true));
+                body.Add(Row(Btn("reset", "恢复默认提示词并保存"), Btn("test-this", "测速（可能计费）")));
+                if (_confirmDelete) body.Add(UiCard.Plain($"将删除「{profile.Name}」及其密钥。"));
+                body.Add(_confirmDelete ? Row(Btn("delete-confirm", "确认删除"), Btn("delete-cancel", "取消")) : Row(Btn("delete", "删除配置")));
                 break;
             case Section.Edge:
                 profile = list.FirstOrDefault(p => p.Kind == EngineId.EdgeLocal);
                 body.Add(Heading("Edge 本地翻译"));
-                if (profile != null && !_checking) body.Add(Toggle("enabled", "启用 Edge 本地翻译", profile.Enabled));
-                body.Add(UiCard.Label("翻译在本机完成。点击「准备中英语言包」会打开 Edge 的本机准备页，按需选择两个翻译方向。首次下载需要联网，普通翻译和测速不会自动下载。"));
+                if (profile != null && !_checking) body.Add(Toggle("enabled", "启用", profile.Enabled));
+                body.Add(UiCard.Label("在 Edge 中选择翻译方向并联网下载语言包。翻译和测速只使用本机模型。"));
                 body.Add(UiCard.Plain(_edgeStatus));
-                if (!_checking) { actions.Add(Btn("save", "保存 Edge 设置")); actions.Add(Btn("edge-check", "检查运行时与语言包")); actions.Add(Btn("edge-prepare", "准备中英语言包")); actions.Add(Btn("test-this", "测试此引擎")); }
+                if (!_checking) { actions.Add(Btn("save", "保存")); actions.Add(Btn("edge-check", "检查状态")); actions.Add(Btn("edge-prepare", "准备语言包")); actions.Add(Btn("test-this", "测速")); }
                 break;
             case Section.Test:
                 body.Add(Heading("引擎测速"));
-                body.Add(UiCard.Label($"点击后使用固定样句「{TranslationService.TestSentence}」。云端测试可能计费，本地引擎只使用已准备的模型。"));
+                body.Add(UiCard.Label($"样句：{TranslationService.TestSentence}"));
+                body.Add(UiCard.Label("仅测试已启用的引擎。云端测速可能计费。"));
                 foreach (var p in list) body.Add(UiCard.Plain($"{p.Name}　{Destination(p)}{(p.Kind == EngineId.Ai ? " · " + p.AiModel : "")}"));
                 if (!_testing && list.Length > 0)
                 {
-                    body.Add(Choice("testId", "单独测试", list[0].Id, list.Select(p => (p.Id, p.Name)).ToArray()));
-                    actions.Add(Btn("test-one", "测试所选引擎")); actions.Add(Btn("test-all", "测试全部已启用引擎"));
+                    body.Add(Choice("testId", "选择引擎", list[0].Id, list.Select(p => (p.Id, p.Name)).ToArray()));
+                    actions.Add(Btn("test-one", "测试所选")); actions.Add(Btn("test-all", "测试全部"));
                 }
-                body.Add(UiCard.Label(_testing ? "正在测试…" : "测速结果", true)); body.Add(UiCard.Plain(_report.Length == 0 ? "尚无测试记录。" : _report)); break;
+                body.Add(UiCard.Label("测速结果", true)); body.Add(UiCard.Plain(_report.Length == 0 ? "尚未测速。" : _report)); break;
         }
         return new UiCard([.. body], [.. actions], (action, fields) => Submit(section, generation, config, profile, keyId, action, fields), version: "1.5");
     }
@@ -196,9 +196,16 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
     {
         var binding = TranslationService.CredentialBinding(profile);
         bool saved = binding != null && _store.ReadSecret(profile.Kind, binding) != null;
-        body.Add(UiCard.Plain(binding == null ? "先保存账号或服务地址，再填写密钥。" : $"当前绑定：{(profile.Kind == EngineId.Ai ? Destination(profile) : profile.BaiduAppId)}　{(saved ? "已保存密钥" : "尚无密钥")}"));
-        if (binding != null) body.Add(new { type = "Input.Text", id = keyId, label = profile.Kind == EngineId.Ai ? "API Key" : "百度专用密钥", style = "password", placeholder = saved ? "留空沿用此配置的密钥" : "输入此配置的密钥" });
-        actions.Add(Btn("save", profile.Kind == EngineId.Ai ? "保存 AI 配置" : "保存百度设置"));
-        if (saved) actions.Add(Btn("remove", "移除此密钥并保存本组"));
+        var isAi = profile.Kind == EngineId.Ai;
+        if (binding == null) body.Add(UiCard.Label(isAi ? "先保存服务地址，再填写密钥。" : "先保存 APP ID，再填写密钥。"));
+        else
+        {
+            var target = isAi ? Destination(profile) : profile.BaiduAppId;
+            var changed = isAi ? "更换域名或端口后" : "更换 APP ID 后";
+            body.Add(UiCard.Plain($"密钥绑定至 {target}。{changed}，先保存再填写新密钥。"));
+        }
+        if (binding != null) body.Add(new { type = "Input.Text", id = keyId, label = profile.Kind == EngineId.Ai ? "API Key" : "百度专用密钥", style = "password", placeholder = saved ? "已保存，留空沿用" : "输入密钥" });
+        actions.Add(Btn("save", "保存"));
+        if (saved) actions.Add(Btn("remove", "移除密钥并保存"));
     }
 }

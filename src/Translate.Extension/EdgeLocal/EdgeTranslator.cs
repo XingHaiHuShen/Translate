@@ -34,7 +34,7 @@ public sealed class EdgeTranslator : ILocalTranslator
     {
         get
         {
-            if (LocateEdge() is null) return "未找到 Microsoft Edge 稳定版。安装后可在设置中检查本地翻译能力。";
+            if (LocateEdge() is null) return "请安装 Microsoft Edge 稳定版，再检查语言包。";
             var cache = Volatile.Read(ref _cache);
             return cache is not null && cache.Until > DateTimeOffset.UtcNow && cache.State.NeedsPreparation
                 ? NotReady(cache.State) : null;
@@ -56,20 +56,20 @@ public sealed class EdgeTranslator : ILocalTranslator
 
     public async Task<string> TranslateAsync(string text, TargetLanguage target, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(text)) throw new LocalTranslationException("请输入待翻译的原文。");
-        if (text.Length > 64_000) throw new LocalTranslationException("本地翻译每次最多接收 64000 个 UTF-16 代码单元，请分段。");
+        if (string.IsNullOrWhiteSpace(text)) throw new LocalTranslationException("请输入原文。");
+        if (text.Length > 64_000) throw new LocalTranslationException("原文超出 64,000 个 UTF-16 代码单元，请分段翻译。");
         var r = await RunAsync("translate", target == TargetLanguage.SimplifiedChinese ? "ez" : "ze", text, ct).ConfigureAwait(false);
         return r.Code switch
         {
             "translated" => r.Text,
             "not-ready" => throw new LocalTranslationException(NotReady(r.State)),
-            "activation" => throw new LocalTranslationException("当前 Edge 仍要求用户操作；请先进入设置准备本地方向。"),
-            "empty" => throw new LocalTranslationException("Edge 本地翻译没有返回译文。"),
-            _ => throw new LocalTranslationException("Edge 本地翻译处理失败。请在设置中检查该翻译方向。"),
+            "activation" => throw new LocalTranslationException("请在 Edge 本地设置中点击准备所需的语言包。"),
+            "empty" => throw new LocalTranslationException("Edge 未返回译文。"),
+            _ => throw new LocalTranslationException("本地翻译失败，请检查该方向的语言包。"),
         };
     }
 
-    private static string NotReady(ModelState s) => s.Summary + "。请在本地引擎设置中检查或准备语言包。";
+    private static string NotReady(ModelState s) => s.Summary + "。请到 Edge 本地设置检查语言包。";
     private static string? LocateEdge()
     {
         string[] roots = [Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
@@ -89,11 +89,11 @@ public sealed class EdgeTranslator : ILocalTranslator
                 using var root = RegistryKey.OpenBaseKey(hive, view);
                 using var key = root.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Edge", writable: false);
                 if (key?.GetValue("UserDataDir") is string path && !string.IsNullOrWhiteSpace(path))
-                    throw new LocalTranslationException("Edge 策略指定了用户配置目录，无法确保专属配置隔离，已停止本地翻译。");
+                    throw new LocalTranslationException("Edge 策略固定了配置目录，无法使用独立配置。");
             }
         }
         catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException)
-        { throw new LocalTranslationException("无法确认 Edge 的配置隔离策略，本次未启动浏览器。"); }
+        { throw new LocalTranslationException("无法读取 Edge 配置策略，已停止本地翻译。"); }
     }
 
     private async Task<BridgeResult> RunAsync(string mode, string direction, string? text, CancellationToken ct)
@@ -103,7 +103,7 @@ public sealed class EdgeTranslator : ILocalTranslator
         RequireIsolatedProfile();
         // Model preparation can take minutes. Other translation calls must remain responsive.
         if (!await _serial.WaitAsync(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false))
-            throw new LocalTranslationException("本地引擎正在处理其他任务，稍后重试。");
+            throw new LocalTranslationException("本地引擎正忙，请稍后重试。");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(mode == "prepare" ? TimeSpan.FromMinutes(15) : TimeSpan.FromSeconds(23));
         try
@@ -111,7 +111,7 @@ public sealed class EdgeTranslator : ILocalTranslator
             Directory.CreateDirectory(_profile);
             FileStream profileLock;
             try { profileLock = new FileStream(Path.Combine(_profile, "bridge.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-            catch (IOException) { throw new LocalTranslationException("Translate 专属 Edge 配置正在使用，请在当前准备页完成操作后重试。"); }
+            catch (IOException) { throw new LocalTranslationException("Translate 的 Edge 配置正被占用，请稍后重试。"); }
             using (profileLock)
             using (var page = ProfileOrigin.Open(_profile, mode, direction, text))
             using (var proc = new Process())
@@ -138,7 +138,7 @@ public sealed class EdgeTranslator : ILocalTranslator
                 {
                     var first = await Task.WhenAny(page.Answer, exited).WaitAsync(deadline.Token).ConfigureAwait(false);
                     if (first == exited && !page.Answer.IsCompleted)
-                        throw new LocalTranslationException(mode == "prepare" ? "准备页已关闭，返回后可重新检查语言包。" : "Edge 未返回本地接口状态。请检查 Edge 安装和企业策略。");
+                        throw new LocalTranslationException(mode == "prepare" ? "准备页已关闭，可重新检查语言包。" : "Edge 未响应，请检查浏览器安装和管理策略。");
                     var answer = await page.Answer.ConfigureAwait(false);
                     Volatile.Write(ref _cache, new Cache(answer.State, DateTimeOffset.UtcNow.AddMinutes(1)));
                     return answer;
@@ -163,9 +163,9 @@ public sealed class EdgeTranslator : ILocalTranslator
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (OperationCanceledException) { throw new LocalTranslationException("等待 Edge 本地翻译超时，已结束此次请求。"); }
+        catch (OperationCanceledException) { throw new LocalTranslationException("Edge 响应超时，请重试。"); }
         catch (Exception e) when (e is HttpListenerException or System.Net.Http.HttpRequestException or IOException or Win32Exception or InvalidOperationException or TimeoutException or UnauthorizedAccessException)
-        { throw new LocalTranslationException("无法完成本地 Edge 会话。请检查浏览器、专属配置目录与回环连接。"); }
+        { throw new LocalTranslationException("Edge 本地连接失败，请检查浏览器、配置目录和本机端口。"); }
         finally { _serial.Release(); }
     }
 }

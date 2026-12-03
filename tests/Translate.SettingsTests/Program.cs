@@ -75,8 +75,8 @@ try
     Send(Edit(), "save"); Check(store.Load().AutoPreview && store.Load().ShortcutEnabled, "homepage draft saved on explicit submit");
     Check(JsonNode.Parse(File.ReadAllText(file))!["Engines"]!["Profiles"]!.AsArray().Count == 3 && Credential("ai") == "old-synthetic-key", "explicit save persists upgraded schema and preserves v1 key");
 
-    Check(Wait(() => Notice().Contains("已保存首页设置")) && ExpandedBody(Nav()).Count == initialBlocks + 1
-        && ExpandedBody(Nav()).Last()!["text"]!.ToString() == "已保存首页设置。", "successful save adds one inline text block");
+    Check(Wait(() => Notice() == "已保存。") && ExpandedBody(Nav()).Count == initialBlocks + 1
+        && ExpandedBody(Nav()).Last()!["text"]!.ToString() == "已保存。", "successful save adds one inline text block");
     Group("baidu");
     Check(Wait(() => Notice().Length == 0) && ExpandedBody(Nav()).Count == initialBlocks, "clearing the notice collapses its space again");
     Send(Edit(), "save", (Key(), "synthetic-baidu-key"));

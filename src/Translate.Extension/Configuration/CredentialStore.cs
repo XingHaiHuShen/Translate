@@ -39,7 +39,7 @@ internal static class CredentialStore
 
     internal static void Set(EngineId engine, string binding, string? secret)
     {
-        if (string.IsNullOrWhiteSpace(binding)) throw new ArgumentException("缺少凭据所绑定的账号或服务地址。");
+        if (string.IsNullOrWhiteSpace(binding)) throw new ArgumentException("缺少密钥对应的账号或服务地址。");
         string target = Target(engine, binding);
         if (string.IsNullOrEmpty(secret))
         {
@@ -51,7 +51,7 @@ internal static class CredentialStore
             return;
         }
         int bytes = checked(secret.Length * sizeof(char));
-        if (bytes > 2560) throw new ArgumentException("密钥超过 Windows 凭据管理器的长度上限。");
+        if (bytes > 2560) throw new ArgumentException("密钥过长，Windows 凭据管理器无法保存。");
         IntPtr blob = Marshal.StringToCoTaskMemUni(secret);
         try
         {

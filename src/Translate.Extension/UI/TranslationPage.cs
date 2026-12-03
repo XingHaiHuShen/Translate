@@ -16,9 +16,9 @@ internal sealed partial class TranslationPage : ContentPage
     internal TranslationPage(ITranslateUiRuntime runtime, TranslationSession session, bool explicitDirection = false)
     {
         _runtime = runtime; _session = session; _explicitDirection = explicitDirection;
-        Title = "中英全文翻译"; Name = "查看全文"; Icon = new IconInfo("\uE775");
+        Title = "全文翻译"; Name = "查看全文"; Icon = new IconInfo("\uE775");
         session.Changed += OnChange;
-        Commands = [new CommandContextItem(runtime.CreateSettingsPage()) { Title = "翻译设置与测速" }];
+        Commands = [new CommandContextItem(runtime.CreateSettingsPage()) { Title = "翻译设置" }];
     }
 
     private void OnChange()
@@ -41,44 +41,45 @@ internal sealed partial class TranslationPage : ContentPage
         {
             var session = _session;
             var s = session.Read();
-            List<object> body = [UiCard.Label("原文", true)];
+            List<object> body = [];
             List<object> actions = [];
             UiEngine[] offered = [];
             if (s.Busy)
             {
+                body.Add(UiCard.Label("原文", true));
                 body.Add(UiCard.Plain(s.Text));
                 body.Add(UiCard.Label("正在翻译…"));
-                actions.Add(UiCard.Button("cancel", "取消本次请求"));
+                actions.Add(UiCard.Button("cancel", "取消翻译"));
             }
             else
             {
-                body.Add(new { type = "Input.Text", id = "source", label = "输入或粘贴原文", isMultiline = true, value = s.Text, placeholder = "输入英文或简体中文，可以粘贴多段文字。" });
+                body.Add(new { type = "Input.Text", id = "source", label = "原文", isMultiline = true, value = s.Text, placeholder = "输入或粘贴中英文" });
                 string value = !_explicitDirection || s.Target is null ? "auto" : s.Target == UiTarget.English ? "en" : "zh";
                 body.Add(new { type = "Input.ChoiceSet", id = "direction", label = "目标语言", style = "compact", value,
                     choices = new[] { new { title = "自动判断", value = "auto" }, new { title = "英文", value = "en" }, new { title = "简体中文", value = "zh" } } });
-                actions.Add(UiCard.Button("submit", s.Result is null ? "翻译" : "翻译当前原文"));
+                actions.Add(UiCard.Button("submit", s.Result is null ? "翻译" : "翻译原文"));
             }
             if (s.Result is { } result)
             {
                 body.Add(UiCard.Label($"译文 · {UiText.Target(s.Target!.Value)} · {result.Source}", true));
                 body.Add(UiCard.Plain(result.Text));
-                if (!s.Busy) actions.Add(UiCard.Button("copy", "复制完整译文"));
+                if (!s.Busy) actions.Add(UiCard.Button("copy", "复制译文"));
                 if (!s.Busy)
                 {
                     var others = offered = _runtime.AvailableEngines.Where(e => e.Id != result.EngineId).ToArray();
                     if (others.Length == 1)
-                        actions.Add(UiCard.Button("engine/" + others[0].Id, $"用{others[0].Name}重译这一次"));
+                        actions.Add(UiCard.Button("engine/" + others[0].Id, $"用{others[0].Name}重译"));
                     else if (others.Length > 1)
                     {
-                        body.Add(new { type = "Input.ChoiceSet", id = "retryEngine", label = "换一个引擎", style = "compact",
+                        body.Add(new { type = "Input.ChoiceSet", id = "retryEngine", label = "重译引擎", style = "compact",
                             value = others[0].Id, choices = others.Select(e => new { title = e.Name, value = e.Id }).ToArray() });
-                        actions.Add(UiCard.Button("retry-selected", "用所选引擎重译这一次"));
+                        actions.Add(UiCard.Button("retry-selected", "重译"));
                     }
                 }
             }
             if (!string.IsNullOrEmpty(s.Message)) body.Add(UiCard.Plain(s.Message));
             // v0.102's form host handles Action.OpenUrl, while ShellViewModel doesn't handle GoToPage results.
-            actions.Add(new { type = "Action.OpenUrl", title = "翻译设置与测速", url = SettingsNavigation.Uri });
+            actions.Add(new { type = "Action.OpenUrl", title = "翻译设置", url = SettingsNavigation.Uri });
             return [new UiCard([.. body], [.. actions], (action, inputs) => Submit(session, s.Result, offered, action, inputs))];
         }
     }
@@ -100,18 +101,18 @@ internal sealed partial class TranslationPage : ContentPage
             {
                 if (s.Result is not null && s.Text == text && s.Target == target)
                     return _runtime.Copy(s.Result.Text);
-                return CommandResult.ShowToast("原文或目标语言已修改，请先翻译当前原文。");
+                return CommandResult.ShowToast("原文或方向已改，请先翻译。");
             }
             string? engine = action == "retry-selected" ? UiCard.Field(inputs, "retryEngine")
                 : action.StartsWith("engine/", StringComparison.Ordinal) ? action[7..] : null;
             if (action != "submit" && engine is null) return CommandResult.KeepOpen();
             if (string.IsNullOrWhiteSpace(text)) return CommandResult.ShowToast("请输入原文。");
-            if (target is null) return CommandResult.ShowToast("请在目标语言中选择英文或简体中文。");
+            if (target is null) return CommandResult.ShowToast("请选择目标语言。");
             if (engine is not null && (s.Text != text || target != s.Target || s.Result is null))
-                return CommandResult.ShowToast("原文或目标语言已修改，请先翻译当前原文。");
+                return CommandResult.ShowToast("原文或方向已改，请先翻译。");
             UiEngine? selection = engine is null ? null : offered.FirstOrDefault(e => e.Id == engine);
             if (engine is not null && (selection is null || !ReferenceEquals(shownResult, s.Result) || s.Result?.EngineId == engine))
-                return CommandResult.ShowToast("请从当前译文的可用引擎列表重新选择。");
+                return CommandResult.ShowToast("请重新选择重译引擎。");
             if (s.Text != text || s.Target != target)
             {
                 expected.Changed -= OnChange;

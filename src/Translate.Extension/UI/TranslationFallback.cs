@@ -78,15 +78,15 @@ internal sealed partial class TranslationFallback : FallbackCommandItem
             if (session is null || _query is null || _page is null) return;
             var s = session.Read();
             var page = _page;
-            List<IContextItem> more = [new CommandContextItem(page) { Title = "查看全文或编辑原文" }];
+            List<IContextItem> more = [new CommandContextItem(page) { Title = "查看全文" }];
             if (s.Busy)
             {
-                Command = _wait; Title = "正在翻译…"; Subtitle = "完成后选中译文，按回车复制";
-                more.Add(new CommandContextItem(Guard("取消本次翻译", session, () => { session.Cancel(); return CommandResult.KeepOpen(); })));
+                Command = _wait; Title = "正在翻译…"; Subtitle = "选中译文后回车复制";
+                more.Add(new CommandContextItem(Guard("取消翻译", session, () => { session.Cancel(); return CommandResult.KeepOpen(); })));
             }
             else if (s.Result is { } result)
             {
-                Command = Guard("复制完整译文", session, () =>
+                Command = Guard("复制译文", session, () =>
                 {
                     var now = session.Read();
                     return !now.Busy && ReferenceEquals(now.Result, result) ? _runtime.Copy(result.Text) : CommandResult.KeepOpen();
@@ -96,7 +96,7 @@ internal sealed partial class TranslationFallback : FallbackCommandItem
                     + (s.Message.Length == 0 ? "" : " · " + s.Message);
                 foreach (var other in _runtime.AvailableEngines.Where(e => e.Id != result.EngineId))
                 {
-                    more.Add(new CommandContextItem(Guard($"用{other.Name}重译这一次", session, () =>
+                    more.Add(new CommandContextItem(Guard($"用{other.Name}重译", session, () =>
                     {
                         if (!session.Read().Busy && ReferenceEquals(session.Read().Result, result)) session.Begin(selectedEngine: other);
                         return CommandResult.KeepOpen();
@@ -105,24 +105,24 @@ internal sealed partial class TranslationFallback : FallbackCommandItem
             }
             else if (_query.Mode == UiHomeMode.LongText)
             {
-                Command = page; Title = "查看全文并翻译"; Subtitle = "长文仅在全文页确认后发送";
+                Command = page; Title = "查看全文"; Subtitle = "确认后才发送长文";
             }
             else if (s.Target is null)
             {
-                Command = page; Title = "选择翻译方向"; Subtitle = "可在更多操作里选择译成英文或简体中文";
+                Command = page; Title = "选择翻译方向"; Subtitle = "在「更多」中选目标语言";
             }
             else
             {
                 Command = Guard("翻译", session, () => { if (session.Read().Result is null) session.Begin(); return CommandResult.KeepOpen(); });
-                Title = s.Message.Length == 0 ? "翻译这段文字" : "重新翻译这段文字";
-                Subtitle = s.Message.Length == 0 ? "选中后按回车发送" : s.Message;
+                Title = s.Message.Length == 0 ? "翻译此文本" : "重试翻译";
+                Subtitle = s.Message.Length == 0 ? "选中后回车发送" : s.Message;
             }
             if (_query.Mode != UiHomeMode.LongText && !s.Busy)
             {
                 if (s.Target != UiTarget.English) more.Add(Direction(session, UiTarget.English));
                 if (s.Target != UiTarget.SimplifiedChinese) more.Add(Direction(session, UiTarget.SimplifiedChinese));
             }
-            more.Add(new CommandContextItem(_runtime.CreateSettingsPage()) { Title = "翻译设置与测速" });
+            more.Add(new CommandContextItem(_runtime.CreateSettingsPage()) { Title = "翻译设置" });
             MoreCommands = [.. more];
         }
     }

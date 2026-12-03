@@ -17,9 +17,9 @@ internal static class ProviderProtocol
         int limit = engine == EngineId.Ai ? AiMaxRunes : cfg.BaiduAdvanced ? 6000 : 1000;
         int length = 0;
         foreach (var _ in text.EnumerateRunes()) if (++length > limit)
-            throw new ProviderFailure(Problem.Input, $"超过本次单次发送上限（{limit} 字符），可分段后翻译。");
+            throw new ProviderFailure(Problem.Input, $"单次上限为 {limit} 字符，请分段翻译。");
         if (engine == EngineId.Baidu && Encoding.UTF8.GetByteCount(text) > 6000)
-            throw new ProviderFailure(Problem.Input, "超过本扩展按百度指南采用的 6000 UTF-8 字节单次发送上限，可分段后翻译。");
+            throw new ProviderFailure(Problem.Input, "本扩展单次最多发送 6000 个 UTF-8 字节，请分段翻译。");
     }
 
     internal static HttpRequestMessage Build(EngineId engine, string account, string key, Uri endpoint,
@@ -70,8 +70,8 @@ internal static class ProviderProtocol
             401 or 403 => new ProviderFailure(Problem.Credentials, "凭据无效或没有访问权限。"),
             402 => new ProviderFailure(Problem.Quota, "余额不足或可用额度已耗尽。"),
             408 or 504 => new ProviderFailure(Problem.Timeout, "服务响应超时。"),
-            413 => new ProviderFailure(Problem.Input, "服务拒绝了过长的输入，可分段后翻译。"),
-            >=300 and <400 => new ProviderFailure(Problem.Configuration, "地址返回重定向。请核对并填写最终 HTTPS 服务地址。"),
+            413 => new ProviderFailure(Problem.Input, "原文超过服务上限，请分段翻译。"),
+            >=300 and <400 => new ProviderFailure(Problem.Configuration, "地址发生重定向，请填写最终 HTTPS 地址。"),
             404 => new ProviderFailure(Problem.Configuration, "未找到接口或模型，请检查服务地址和模型名。"),
             >=500 => new ProviderFailure(Problem.Network, $"服务暂时不可用（HTTP {status}）。"),
             _ => new ProviderFailure(Problem.Invalid, $"服务拒绝本次请求（HTTP {status}）。")
@@ -88,7 +88,7 @@ internal static class ProviderProtocol
 
     internal static string Read(EngineId engine, JsonElement obj, string input, TargetLanguage target)
     {
-        var invalid = new ProviderFailure(Problem.Invalid, "服务返回的译文为空或格式不完整。");
+        var invalid = new ProviderFailure(Problem.Invalid, "译文为空或格式不完整。");
         if (engine == EngineId.Ai)
         {
             if (!Array(obj, "choices", out var choices)) throw invalid;
@@ -109,7 +109,7 @@ internal static class ProviderProtocol
                 "54003" or "54005" => new ProviderFailure(Problem.Limit, "调用过于频繁，请稍后再试。", TimeSpan.FromSeconds(3)),
                 "52001" => new ProviderFailure(Problem.Timeout, "服务响应超时。"),
                 "52002" => new ProviderFailure(Problem.Network, "翻译服务暂时不可用。"),
-                _ => new ProviderFailure(Problem.Invalid, "服务未接受翻译请求，请检查账号和输入。")
+                _ => new ProviderFailure(Problem.Invalid, "请求被拒，请检查账号和原文。")
             };
         }
         if (!Array(obj, "trans_result", out var entries)) throw invalid;

@@ -68,7 +68,7 @@ public sealed class TranslationService : IDisposable
     public string? ConfigurationIssue(string id, TranslationSettings settings)
     {
         var profile = settings.GetProfiles().FirstOrDefault(p => p.Id == id);
-        if (profile is null) return "未找到这个引擎实例。";
+        if (profile is null) return "找不到所选引擎。";
         try { CheckEnabled(profile); if (profile.Kind == EngineId.EdgeLocal) CheckLocal(); else _ = Bind(profile); return null; }
         catch (ProviderFailure e) { return e.Message; }
     }
@@ -93,10 +93,10 @@ public sealed class TranslationService : IDisposable
     private async Task<TranslationResult> RunAsync(string? only, string text, TargetLanguage target, bool test, CancellationToken ct, TranslationSettings? snapshot = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(text)) throw new TranslationException("请输入要翻译的文字。");
+        if (string.IsNullOrWhiteSpace(text)) throw new TranslationException("请输入原文。");
         var cfg = snapshot ?? _settings();
         var order = cfg.GetProfiles();
-        if (only is not null && !order.Any(p => p.Id == only)) throw new TranslationException("未找到这个引擎实例。");
+        if (only is not null && !order.Any(p => p.Id == only)) throw new TranslationException("找不到所选引擎。");
         List<string> failures = [];
         foreach (var profile in order)
         {
@@ -113,7 +113,7 @@ public sealed class TranslationService : IDisposable
             catch (ProviderFailure e) { failures.Add($"{profile.SafeName}：{e.Message}"); }
         }
         ct.ThrowIfCancellationRequested();
-        throw new TranslationException(failures.Count == 0 ? "请在设置中启用并配置至少一种翻译引擎。" : string.Join("；", failures));
+        throw new TranslationException(failures.Count == 0 ? "请先配置并启用翻译引擎。" : string.Join("；", failures));
     }
 
     private static void CheckEnabled(EngineProfile p)
@@ -123,10 +123,10 @@ public sealed class TranslationService : IDisposable
 
     private void CheckLocal()
     {
-        if (_local is null) throw new ProviderFailure(Problem.Configuration, "未发现可用的 Edge 本地翻译组件。");
+        if (_local is null) throw new ProviderFailure(Problem.Configuration, "Edge 本地翻译组件不可用。");
         try { if (_local.AvailabilityIssue is { } reason) throw new ProviderFailure(Problem.Configuration, reason); }
         catch (ProviderFailure) { throw; }
-        catch (Exception e) when (e is not OutOfMemoryException) { throw new ProviderFailure(Problem.Configuration, "无法检查本地离线翻译状态。"); }
+        catch (Exception e) when (e is not OutOfMemoryException) { throw new ProviderFailure(Problem.Configuration, "无法检查本地翻译状态。"); }
     }
 
     private async Task<TranslationResult> InvokeLocalAsync(EngineProfile p, string text, TargetLanguage target, CancellationToken ct)
@@ -165,7 +165,7 @@ public sealed class TranslationService : IDisposable
         }
         else
         {
-            account = GetAiOrigin(cfg.AiBaseUrl) ?? throw new ProviderFailure(Problem.Configuration, "请填写有效的 HTTPS 服务地址，移除网址内的凭据、查询参数和片段。");
+            account = GetAiOrigin(cfg.AiBaseUrl) ?? throw new ProviderFailure(Problem.Configuration, "请填 HTTPS 地址，去掉凭据、查询参数和片段。");
             var root = new Uri(cfg.AiBaseUrl.Trim()).AbsoluteUri.TrimEnd('/');
             endpoint = new Uri(root.EndsWith("/chat/completions", StringComparison.Ordinal) ? root : root + "/chat/completions");
             if (string.IsNullOrWhiteSpace(cfg.AiModel) || cfg.AiModel.Length > 160 || cfg.AiModel.Any(char.IsControl))
@@ -178,7 +178,7 @@ public sealed class TranslationService : IDisposable
             throw new ProviderFailure(Problem.Configuration, "无法读取本机凭据，请检查引擎设置。");
         }
         if (string.IsNullOrWhiteSpace(key)) throw new ProviderFailure(Problem.Configuration,
-            engine == EngineId.Baidu ? "尚未保存该 APP ID 的专用密钥。" : "尚未为此服务地址保存 API Key。");
+            engine == EngineId.Baidu ? "请为此 APP ID 保存密钥。" : "请为此地址保存 API Key。");
         if (key.Any(char.IsControl) || (engine == EngineId.Ai && key.Any(c => c > 126 || c <= 32)))
             throw new ProviderFailure(Problem.Configuration, "密钥格式无效，请重新填写。");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
@@ -194,9 +194,9 @@ public sealed class TranslationService : IDisposable
         try
         {
             if (Stopwatch.GetTimestamp() < Volatile.Read(ref gate.RetryAfter))
-                throw new ProviderFailure(Problem.Limit, "服务暂时限流，请稍后再试。");
+                throw new ProviderFailure(Problem.Limit, "服务限流，请稍后再试。");
             if (!test && Volatile.Read(ref gate.RejectedFingerprint) == b.Fingerprint)
-                throw new ProviderFailure(Problem.Credentials, "凭据验证失败，请更新密钥或在设置中重新测试。");
+                throw new ProviderFailure(Problem.Credentials, "凭据无效，请更新密钥或重新测速。");
             if (b.Engine == EngineId.Baidu)
             {
                 var start = Stopwatch.GetTimestamp();
@@ -204,7 +204,7 @@ public sealed class TranslationService : IDisposable
                     await Task.Delay(Stopwatch.GetElapsedTime(start, gate.NextStart), ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 if (Stopwatch.GetTimestamp() < Volatile.Read(ref gate.RetryAfter))
-                    throw new ProviderFailure(Problem.Limit, "服务暂时限流，请稍后再试。");
+                    throw new ProviderFailure(Problem.Limit, "服务限流，请稍后再试。");
                 gate.NextStart = Stopwatch.GetTimestamp() + (cfg.BaiduAdvanced ? Stopwatch.Frequency / 10 : Stopwatch.Frequency);
             }
         }
@@ -243,8 +243,8 @@ public sealed class TranslationService : IDisposable
             throw;
         }
         catch (JsonException) { throw new ProviderFailure(Problem.Invalid, "服务未返回有效的翻译数据。"); }
-        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { throw new ProviderFailure(Problem.Invalid, "无法确认长文中的公式完整性，请分段后翻译。"); }
-        catch (HttpRequestException) { throw new ProviderFailure(Problem.Network, "无法获取服务响应，请检查网络和地址。"); }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { throw new ProviderFailure(Problem.Invalid, "无法核对公式，请分段翻译。"); }
+        catch (HttpRequestException) { throw new ProviderFailure(Problem.Network, "服务无响应，请检查网络和地址。"); }
         catch (IOException) { throw new ProviderFailure(Problem.Network, "响应读取中断，请稍后再试。"); }
     }
 

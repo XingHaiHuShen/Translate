@@ -131,7 +131,7 @@ internal static class Program
     {
         var more = fallback.MoreCommands.Select(c => c.As<ICommandContextItem>()).ToArray();
         Check(more.Any(x => x.Title.Contains("设置")), "More menu exposes settings");
-        var full = more.Single(x => x.Title.Contains("查看全文"));
+        var full = more.Single(x => x.Title == "查看全文");
         var page = full.Command.As<IContentPage>();
         var form = page.GetContent().Select(x => x.As<IFormContent>()).Single();
         using var json = JsonDocument.Parse(form.TemplateJson);
