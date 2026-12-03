@@ -12,7 +12,7 @@ internal static class ProviderProtocol
     // This is a local request-size budget for untrusted custom APIs, not a model's token limit.
     internal const int AiMaxRunes = 32000;
 
-    internal static void CheckLength(EngineId engine, string text, TranslationSettings cfg)
+    internal static void CheckLength(EngineId engine, string text, EngineProfile cfg)
     {
         int limit = engine == EngineId.Ai ? AiMaxRunes : cfg.BaiduAdvanced ? 6000 : 1000;
         int length = 0;
@@ -23,7 +23,7 @@ internal static class ProviderProtocol
     }
 
     internal static HttpRequestMessage Build(EngineId engine, string account, string key, Uri endpoint,
-        TranslationSettings cfg, string text, TargetLanguage target)
+        EngineProfile cfg, string text, TargetLanguage target)
     {
         var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
         if (engine == EngineId.Baidu)

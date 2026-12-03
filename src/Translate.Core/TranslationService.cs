@@ -15,20 +15,22 @@ public sealed class TranslationService : IDisposable
     private readonly ConcurrentDictionary<string, Gate> _gates = new();
     private readonly TimeSpan _baiduTimeout;
     private readonly TimeSpan _aiTimeout;
+    private readonly ILocalTranslator? _local;
 
-    public TranslationService(Func<TranslationSettings> settings, Func<EngineId, string, string?> readSecret)
+    public TranslationService(Func<TranslationSettings> settings, Func<EngineId, string, string?> readSecret, ILocalTranslator? local = null)
         : this(settings, readSecret, new SocketsHttpHandler {
             AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        }, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(25)) { }
+        }, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(25), local) { }
 
     internal TranslationService(Func<TranslationSettings> settings, Func<EngineId, string, string?> readSecret,
-        HttpMessageHandler handler, TimeSpan baiduTimeout, TimeSpan aiTimeout)
+        HttpMessageHandler handler, TimeSpan baiduTimeout, TimeSpan aiTimeout, ILocalTranslator? local = null)
     {
         _settings = settings;
         _readSecret = readSecret;
         _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         _baiduTimeout = baiduTimeout;
         _aiTimeout = aiTimeout;
+        _local = local;
     }
 
     private sealed class Gate
@@ -49,58 +51,117 @@ public sealed class TranslationService : IDisposable
         return new UriBuilder(uri.Scheme, uri.IdnHost, uri.IsDefaultPort ? -1 : uri.Port).Uri.GetLeftPart(UriPartial.Authority);
     }
 
-    public string? ConfigurationIssue(EngineId engine)
+    // The v1 AI credential belongs only to the reserved original AI instance. Other
+    // instances use disjoint IDs, even if their hosts or display names are identical.
+    public static string? CredentialBinding(EngineProfile profile)
     {
-        try { _ = Bind(engine, _settings()); return null; }
+        if (!profile.ValidId()) return null;
+        if (profile.Kind == EngineId.Baidu) return string.IsNullOrWhiteSpace(profile.BaiduAppId) ? null : profile.BaiduAppId.Trim();
+        if (profile.Kind != EngineId.Ai || GetAiOrigin(profile.AiBaseUrl) is not { } origin) return null;
+        return profile.Id == EngineProfile.LegacyAiId ? origin : profile.Id + "|" + origin;
+    }
+
+    private static string DefaultId(EngineId engine) => engine switch {
+        EngineId.Baidu => EngineProfile.BaiduId, EngineId.Ai => EngineProfile.LegacyAiId, EngineId.EdgeLocal => EngineProfile.EdgeId, _ => "" };
+    public string? ConfigurationIssue(EngineId engine) => ConfigurationIssue(DefaultId(engine));
+    public string? ConfigurationIssue(string id) => ConfigurationIssue(id, _settings());
+    public string? ConfigurationIssue(string id, TranslationSettings settings)
+    {
+        var profile = settings.GetProfiles().FirstOrDefault(p => p.Id == id);
+        if (profile is null) return "未找到这个引擎实例。";
+        try { CheckEnabled(profile); if (profile.Kind == EngineId.EdgeLocal) CheckLocal(); else _ = Bind(profile); return null; }
         catch (ProviderFailure e) { return e.Message; }
     }
 
     public Task<TranslationResult> TranslateAsync(string text, TargetLanguage target, CancellationToken ct = default) =>
         RunAsync(null, text, target, false, ct);
     public Task<TranslationResult> OnlyAsync(EngineId engine, string text, TargetLanguage target, CancellationToken ct = default) =>
-        RunAsync(engine, text, target, false, ct);
+        OnlyAsync(DefaultId(engine), text, target, ct);
+    public Task<TranslationResult> OnlyAsync(string id, string text, TargetLanguage target, CancellationToken ct = default) =>
+        RunAsync(id ?? "", text, target, false, ct);
+    public Task<TranslationResult> OnlySnapshotAsync(string id, TranslationSettings snapshot, string text, TargetLanguage target, CancellationToken ct = default) =>
+        RunAsync(id ?? "", text, target, false, ct, snapshot);
     public Task<TranslationResult> TestAsync(EngineId engine, CancellationToken ct = default) =>
-        RunAsync(engine, TestSentence, TargetLanguage.SimplifiedChinese, true, ct);
+        TestAsync(DefaultId(engine), ct);
+    public Task<TranslationResult> TestAsync(string id, CancellationToken ct = default) =>
+        RunAsync(id ?? "", TestSentence, TargetLanguage.SimplifiedChinese, true, ct);
     public Task<TranslationResult> TestSnapshotAsync(EngineId engine, TranslationSettings snapshot, CancellationToken ct = default) =>
-        RunAsync(engine, TestSentence, TargetLanguage.SimplifiedChinese, true, ct, snapshot);
+        TestSnapshotAsync(DefaultId(engine), snapshot, ct);
+    public Task<TranslationResult> TestSnapshotAsync(string id, TranslationSettings snapshot, CancellationToken ct = default) =>
+        RunAsync(id ?? "", TestSentence, TargetLanguage.SimplifiedChinese, true, ct, snapshot);
 
-    private async Task<TranslationResult> RunAsync(EngineId? only, string text, TargetLanguage target, bool test, CancellationToken ct, TranslationSettings? snapshot = null)
+    private async Task<TranslationResult> RunAsync(string? only, string text, TargetLanguage target, bool test, CancellationToken ct, TranslationSettings? snapshot = null)
     {
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) throw new TranslationException("请输入要翻译的文字。");
         var cfg = snapshot ?? _settings();
-        EngineId[] order = only is { } id ? [id] : cfg.AiFirst ? [EngineId.Ai, EngineId.Baidu] : [EngineId.Baidu, EngineId.Ai];
+        var order = cfg.GetProfiles();
+        if (only is not null && !order.Any(p => p.Id == only)) throw new TranslationException("未找到这个引擎实例。");
         List<string> failures = [];
-        foreach (var engine in order)
+        foreach (var profile in order)
         {
             ct.ThrowIfCancellationRequested();
-            if (only is null && !Enabled(engine, cfg)) continue;
+            if (only is null ? !profile.Enabled : profile.Id != only) continue;
             try
             {
-                var binding = Bind(engine, cfg);
-                ProviderProtocol.CheckLength(engine, text, cfg);
-                return await InvokeAsync(binding, cfg, text, target, test, ct).ConfigureAwait(false);
+                CheckEnabled(profile);
+                if (profile.Kind == EngineId.EdgeLocal) return await InvokeLocalAsync(profile, text, target, ct).ConfigureAwait(false);
+                var binding = Bind(profile);
+                ProviderProtocol.CheckLength(profile.Kind, text, profile);
+                return await InvokeAsync(binding, profile, text, target, test, ct).ConfigureAwait(false);
             }
-            catch (ProviderFailure e) { failures.Add($"{Label(engine)}：{e.Message}"); }
+            catch (ProviderFailure e) { failures.Add($"{profile.SafeName}：{e.Message}"); }
         }
         ct.ThrowIfCancellationRequested();
         throw new TranslationException(failures.Count == 0 ? "请在设置中启用并配置至少一种翻译引擎。" : string.Join("；", failures));
     }
 
-    private static bool Enabled(EngineId id, TranslationSettings cfg) => id switch {
-        EngineId.Baidu => cfg.BaiduEnabled, EngineId.Ai => cfg.AiEnabled, _ => false };
-    private static string Label(EngineId engine) => engine == EngineId.Baidu ? "百度" : "AI";
-
-    private Binding Bind(EngineId engine, TranslationSettings cfg)
+    private static void CheckEnabled(EngineProfile p)
     {
-        if (!Enabled(engine, cfg)) throw new ProviderFailure(Problem.Configuration, "引擎未启用。");
+        if (!p.Enabled) throw new ProviderFailure(Problem.Configuration, "引擎未启用。");
+    }
+
+    private void CheckLocal()
+    {
+        if (_local is null) throw new ProviderFailure(Problem.Configuration, "未发现可用的 Edge 本地翻译组件。");
+        try { if (_local.AvailabilityIssue is { } reason) throw new ProviderFailure(Problem.Configuration, reason); }
+        catch (ProviderFailure) { throw; }
+        catch (Exception e) when (e is not OutOfMemoryException) { throw new ProviderFailure(Problem.Configuration, "无法检查本地离线翻译状态。"); }
+    }
+
+    private async Task<TranslationResult> InvokeLocalAsync(EngineProfile p, string text, TargetLanguage target, CancellationToken ct)
+    {
+        CheckLocal();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(_aiTimeout);
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var value = await _local!.TranslateAsync(text, target, timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false);
+            timeout.Token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(value)) throw new ProviderFailure(Problem.Invalid, "本地引擎未返回译文。");
+            ResultIntegrity.Check(text, value);
+            timeout.Token.ThrowIfCancellationRequested();
+            return new(value, p.Kind, p.SafeName, Stopwatch.GetElapsedTime(start)) { InstanceId = p.Id };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { throw new ProviderFailure(Problem.Timeout, "本地翻译超时。"); }
+        catch (LocalTranslationException e) { throw new ProviderFailure(Problem.Invalid, e.Message); }
+        catch (ProviderFailure) { throw; }
+        catch (Exception e) when (e is not OutOfMemoryException) { throw new ProviderFailure(Problem.Invalid, "本地引擎暂时无法完成翻译。"); }
+    }
+
+    private Binding Bind(EngineProfile cfg)
+    {
+        var engine = cfg.Kind;
         string account, source; Uri endpoint;
         if (engine == EngineId.Baidu)
         {
             account = cfg.BaiduAppId?.Trim() ?? "";
             if (account.Length == 0) throw new ProviderFailure(Problem.Configuration, "尚未填写 APP ID。");
             endpoint = new Uri("https://fanyi-api.baidu.com/api/trans/vip/translate");
-            source = "百度翻译";
+            source = cfg.SafeName;
         }
         else
         {
@@ -109,10 +170,10 @@ public sealed class TranslationService : IDisposable
             endpoint = new Uri(root.EndsWith("/chat/completions", StringComparison.Ordinal) ? root : root + "/chat/completions");
             if (string.IsNullOrWhiteSpace(cfg.AiModel) || cfg.AiModel.Length > 160 || cfg.AiModel.Any(char.IsControl))
                 throw new ProviderFailure(Problem.Configuration, "请填写有效的模型名。");
-            source = (account == "https://api.deepseek.com" ? "DeepSeek" : endpoint.Authority) + " · " + cfg.AiModel.Trim();
+            source = cfg.SafeName + " · " + (account == "https://api.deepseek.com" ? "DeepSeek" : endpoint.Authority) + " · " + cfg.AiModel.Trim();
         }
         string? key;
-        try { key = _readSecret(engine, account)?.Trim(); }
+        try { key = _readSecret(engine, CredentialBinding(cfg)!)?.Trim(); }
         catch (Exception e) when (e is not OutOfMemoryException) {
             throw new ProviderFailure(Problem.Configuration, "无法读取本机凭据，请检查引擎设置。");
         }
@@ -124,7 +185,7 @@ public sealed class TranslationService : IDisposable
         return new Binding(engine, account, key, endpoint, source, hash);
     }
 
-    private async Task<TranslationResult> InvokeAsync(Binding b, TranslationSettings cfg, string text, TargetLanguage target, bool test, CancellationToken ct)
+    private async Task<TranslationResult> InvokeAsync(Binding b, EngineProfile cfg, string text, TargetLanguage target, bool test, CancellationToken ct)
     {
         // The standard Baidu rate cap is per APP ID. Replacing a secret does not reset it.
         string scope = b.Engine == EngineId.Baidu ? "bd/" + b.Account : "ai/" + b.Account + "/" + b.Fingerprint;
@@ -165,7 +226,7 @@ public sealed class TranslationService : IDisposable
             ResultIntegrity.Check(text, result);
             timeout.Token.ThrowIfCancellationRequested();
             if (test) Volatile.Write(ref gate.RejectedFingerprint, null);
-            return new(result, b.Engine, b.Source, Stopwatch.GetElapsedTime(start));
+            return new(result, b.Engine, b.Source, Stopwatch.GetElapsedTime(start)) { InstanceId = cfg.Id };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new ProviderFailure(Problem.Timeout, "请求超时。"); }
         catch (ProviderFailure e)

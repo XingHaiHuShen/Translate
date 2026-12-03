@@ -1,4 +1,5 @@
 using Microsoft.CommandPalette.Extensions;
+using Translate.Core;
 
 namespace Translate.Extension;
 
@@ -7,13 +8,19 @@ public enum UiHomeMode { Hidden, Manual, Automatic, LongText, ChooseDirection }
 
 public sealed record UiHomeQuery(string Text, UiHomeMode Mode, UiTarget? Target);
 public sealed record UiTranslation(bool Success, string Text, string EngineId, string Source, string Error);
-public sealed record UiEngine(string Id, string Name);
+// Captured when a button is displayed. Profile contains nonsecret immutable values only.
+public sealed record UiEngine(string Id, string Name, Guid Revision = default, EngineProfile? Profile = null)
+{
+    public bool Matches(Guid revision, EngineProfile? saved) =>
+        Profile is not null && saved is not null && Id == saved.Id && Revision == revision && Profile == saved;
+    public const string ChangedMessage = "引擎配置已更改。请在更新后的列表中重新选择，原译文已保留。";
+}
 
 public interface ITranslateUiRuntime
 {
     UiHomeQuery InspectHome(string input);
     UiTarget? Detect(string text);
-    Task<UiTranslation> TranslateAsync(string text, UiTarget target, string? onlyEngineId, CancellationToken token);
+    Task<UiTranslation> TranslateAsync(string text, UiTarget target, UiEngine? selectedEngine, CancellationToken token);
     IReadOnlyList<UiEngine> AvailableEngines { get; }
     IContentPage CreateSettingsPage();
     ICommandResult Copy(string text) => new Microsoft.CommandPalette.Extensions.Toolkit.CopyTextCommand(text).Invoke();

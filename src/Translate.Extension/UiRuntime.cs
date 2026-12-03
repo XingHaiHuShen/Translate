@@ -6,7 +6,8 @@ namespace Translate.Extension;
 
 internal sealed class UiRuntime : ITranslateUiRuntime
 {
-    internal static readonly TranslationService SharedService = new(() => ConfigurationStore.Load().Engines, ConfigurationStore.ReadSecret);
+    internal static readonly TranslationService SharedService = new(() => ConfigurationStore.Load().Engines,
+        ConfigurationStore.ReadSecret, EdgeLocal.EdgeTranslator.Shared);
     public UiHomeQuery InspectHome(string input)
     {
 #if TRANSLATE_SIMULATED
@@ -34,12 +35,14 @@ internal sealed class UiRuntime : ITranslateUiRuntime
 #if TRANSLATE_SIMULATED
             return [];
 #else
-            return Enum.GetValues<EngineId>().Where(x => SharedService.ConfigurationIssue(x) == null)
-                .Select(x => new UiEngine(x.ToString(), x == EngineId.Baidu ? "百度" : "AI")).ToArray();
+            var current = ConfigurationStore.Load();
+            var settings = current.Engines;
+            return settings.GetProfiles().Where(p => SharedService.ConfigurationIssue(p.Id, settings) is null)
+                .Select(p => new UiEngine(p.Id, p.Name, current.Revision, p)).ToArray();
 #endif
         }
     }
-    public async Task<UiTranslation> TranslateAsync(string text, UiTarget target, string? onlyEngineId, CancellationToken token)
+    public async Task<UiTranslation> TranslateAsync(string text, UiTarget target, UiEngine? selectedEngine, CancellationToken token)
     {
 #if TRANSLATE_SIMULATED
         await Task.Delay(1000, token).ConfigureAwait(false);
@@ -49,11 +52,16 @@ internal sealed class UiRuntime : ITranslateUiRuntime
         try
         {
             TranslationResult r;
-            if (onlyEngineId is null) r = await SharedService.TranslateAsync(text, lang, token).ConfigureAwait(false);
-            else if (Enum.TryParse<EngineId>(onlyEngineId, out var id) && Enum.IsDefined(id))
-                r = await SharedService.OnlyAsync(id, text, lang, token).ConfigureAwait(false);
-            else return new(false, "", "", "", "未找到所选引擎。");
-            return new(true, r.Text, r.Engine.ToString(), r.Source, "");
+            if (selectedEngine is null) r = await SharedService.TranslateAsync(text, lang, token).ConfigureAwait(false);
+            else
+            {
+                var current = ConfigurationStore.Load();
+                if (!selectedEngine.Matches(current.Revision, current.Engines.GetProfiles().FirstOrDefault(p => p.Id == selectedEngine.Id)))
+                    return new(false, "", "", "", UiEngine.ChangedMessage);
+                // Pin the already checked snapshot: a simultaneous second save cannot rewrite the recipient.
+                r = await SharedService.OnlySnapshotAsync(selectedEngine.Id, current.Engines, text, lang, token).ConfigureAwait(false);
+            }
+            return new(true, r.Text, r.InstanceId, r.Source, "");
         }
         catch (TranslationException e) { return new(false, "", "", "", e.Message); }
 #endif

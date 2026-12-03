@@ -49,33 +49,37 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
     {
         lock (Gate)
         {
-            // Both COM activation and the Start menu can own a process. Read the small
-            // local file afresh, even if two saves received the same filesystem timestamp.
-            // Allow replacement while this process is reading the previous snapshot.
+            // Open directly: File.Exists can return false for an inaccessible file.
             try
             {
-                if (File.Exists(FilePath))
-                {
-                    using var input = new FileStream(FilePath, FileMode.Open, FileAccess.Read,
-                        FileShare.ReadWrite | FileShare.Delete);
-                    using var reader = new StreamReader(input);
-                    var json = reader.ReadToEnd();
-                    if (_current != null && _cachedJson == json) return _current;
-                    var settings = JsonSerializer.Deserialize<ExtensionConfig>(json, Json);
-                    if (settings?.Engines is null) throw new JsonException();
-                    _cachedJson = json;
-                    LoadWarning = null;
-                    return _current = settings;
-                }
-                if (_current != null && _cachedJson == null && LoadWarning == null) return _current;
+                using var input = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(input);
+                var json = reader.ReadToEnd();
+                if (_current != null && _cachedJson == json) return _current;
+                using var document = JsonDocument.Parse(json);
+                if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                    !document.RootElement.TryGetProperty(nameof(ExtensionConfig.Engines), out var engines) ||
+                    engines.ValueKind != JsonValueKind.Object) throw new JsonException();
+                var settings = document.RootElement.Deserialize<ExtensionConfig>(Json);
+                if (settings?.Engines is null) throw new JsonException();
+                _cachedJson = json;
                 LoadWarning = null;
+                return _current = settings;
             }
-            catch (FileNotFoundException) { LoadWarning = null; }
-            catch (DirectoryNotFoundException) { LoadWarning = null; }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
             {
-                LoadWarning = "未能读取原设置。当前采用手动模式。点击保存会用本页设置替换原配置。";
+                LoadWarning = $"无法读取原设置，已关闭所有翻译引擎，原文件保持不变。请备份并修复或移走 {FilePath}，然后重新打开设置。";
+                _cachedJson = null;
+                return _current = new ExtensionConfig
+                {
+                    Engines = new TranslationSettings
+                    { Profiles = new TranslationSettings().GetProfiles().Select(p => p with { Enabled = false }).ToArray() }
+                };
             }
+            if (_current != null && _cachedJson == null && LoadWarning == null) return _current;
+            LoadWarning = null;
             _cachedJson = null;
             return _current = new();
         }
@@ -92,7 +96,7 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
     }
 
     // null = retain, empty = explicitly remove. Changing binding forgets the old key.
-    internal ExtensionConfig Save(ExtensionConfig config, Guid expectedRevision, string? baiduChange, string? aiChange)
+    internal ExtensionConfig Save(ExtensionConfig config, Guid expectedRevision, string? secretProfileId = null, string? secretChange = null)
     {
         lock (Gate)
         {
@@ -100,7 +104,7 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
             try { acquired = writer.WaitOne(TimeSpan.FromSeconds(3)); }
             catch (AbandonedMutexException) { acquired = true; }
             if (!acquired) throw new ConfigurationConflict("另一窗口正在保存设置，请稍后再试。");
-            try { config = SaveWhileLocked(config, expectedRevision, baiduChange, aiChange); }
+            try { config = SaveWhileLocked(config, expectedRevision, secretProfileId, secretChange); }
             finally { writer.ReleaseMutex(); }
         }
         Changed?.Invoke();
@@ -108,28 +112,31 @@ internal sealed class SettingsStore(string directoryPath, Func<EngineId, string,
     }
 
     private ExtensionConfig SaveWhileLocked(ExtensionConfig config, Guid expectedRevision,
-        string? baiduChange, string? aiChange)
+        string? secretProfileId = null, string? secretChange = null)
     {
         var previous = Load();
+        if (LoadWarning != null) throw new ConfigurationConflict(LoadWarning);
         if (previous.Revision != expectedRevision)
             throw new ConfigurationConflict("设置已更新，请查看当前配置后重新操作。");
-        config = config with { Revision = Guid.NewGuid() };
+        var profiles = config.Engines.GetProfiles();
+        // Normalize the legacy schema on the next explicit save. Do not duplicate
+        // removed profiles' old endpoints/prompts in legacy properties.
+        config = config with { Revision = Guid.NewGuid(), Engines = new TranslationSettings { Profiles = profiles } };
         var updates = new Dictionary<(EngineId Engine, string Binding), string?>();
-        void Plan(EngineId id, string? oldBinding, string? binding, string? value)
+        var retained = profiles.Select(p => (p.Kind, Binding: TranslationService.CredentialBinding(p)))
+            .Where(x => x.Binding != null).ToHashSet();
+        foreach (var old in previous.Engines.GetProfiles())
         {
-            if (!string.Equals(oldBinding, binding, StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(oldBinding)) updates[(id, oldBinding)] = null;
-            if (value == null) return;
-            if (string.IsNullOrWhiteSpace(binding))
-            {
-                if (value.Length > 0) throw new ArgumentException("请先填写服务地址或 APP ID，再保存密钥。");
-                return;
-            }
-            updates[(id, binding)] = value.Length == 0 ? null : value;
+            var binding = TranslationService.CredentialBinding(old);
+            if (binding != null && !retained.Contains((old.Kind, binding))) updates[(old.Kind, binding)] = null;
         }
-        Plan(EngineId.Baidu, previous.Engines.BaiduAppId, config.Engines.BaiduAppId, baiduChange);
-        Plan(EngineId.Ai, TranslationService.GetAiOrigin(previous.Engines.AiBaseUrl ?? ""),
-            TranslationService.GetAiOrigin(config.Engines.AiBaseUrl ?? ""), aiChange);
+        if (secretChange != null)
+        {
+            var p = profiles.SingleOrDefault(p => p.Id == secretProfileId);
+            var binding = p == null ? null : TranslationService.CredentialBinding(p);
+            if (p == null || binding == null) throw new ArgumentException("请先保存此实例的账号或服务地址。");
+            updates[(p.Kind, binding)] = secretChange.Length == 0 ? null : secretChange;
+        }
         Directory.CreateDirectory(directoryPath);
         string temporary = Path.Combine(directoryPath, Guid.NewGuid().ToString("N") + ".tmp");
         var undo = new Stack<(EngineId Engine, string Binding, string? Value)>();

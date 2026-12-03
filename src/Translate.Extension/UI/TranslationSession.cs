@@ -12,7 +12,7 @@ internal sealed class TranslationSession(ITranslateUiRuntime runtime, string tex
     public UiState Read() { lock (_gate) return _state; }
     public event Action? Changed;
 
-    public void Begin(int debounceMs = 0, string? onlyEngineId = null)
+    public void Begin(int debounceMs = 0, UiEngine? selectedEngine = null)
     {
         CancellationTokenSource source;
         UiState start;
@@ -23,7 +23,7 @@ internal sealed class TranslationSession(ITranslateUiRuntime runtime, string tex
             _state = start = _state with { Busy = true, Message = "" };
         }
         try { Changed?.Invoke(); }
-        finally { _ = RunAsync(start, source, debounceMs, onlyEngineId); }
+        finally { _ = RunAsync(start, source, debounceMs, selectedEngine); }
     }
 
     public void Cancel()
@@ -41,7 +41,7 @@ internal sealed class TranslationSession(ITranslateUiRuntime runtime, string tex
         Changed?.Invoke();
     }
 
-    private async Task RunAsync(UiState initial, CancellationTokenSource source, int delay, string? onlyEngineId)
+    private async Task RunAsync(UiState initial, CancellationTokenSource source, int delay, UiEngine? selectedEngine)
     {
         UiTranslation? result = null;
         string error = "";
@@ -51,7 +51,7 @@ internal sealed class TranslationSession(ITranslateUiRuntime runtime, string tex
             await Task.Yield();
             if (delay > 0) await Task.Delay(delay, source.Token).ConfigureAwait(false);
             source.Token.ThrowIfCancellationRequested();
-            result = await runtime.TranslateAsync(initial.Text, initial.Target!.Value, onlyEngineId, source.Token).ConfigureAwait(false);
+            result = await runtime.TranslateAsync(initial.Text, initial.Target!.Value, selectedEngine, source.Token).ConfigureAwait(false);
             if (!result.Success) error = result.Error;
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { }

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.CommandPalette.Extensions;
 using Microsoft.CommandPalette.Extensions.Toolkit;
 using Translate.Extension;
+using Translate.Core;
 
 namespace Translate.UiTests;
 
@@ -111,6 +112,53 @@ internal static class Program
         var fromEditor = await runtime.Call(7);
         Check(await reentrant.Task.WaitAsync(TimeSpan.FromSeconds(4)), "host can synchronously fetch the form from another thread during refresh");
         fromEditor.Succeed("Full reply");
+        await Until(() => Card(editor).DataJson.Contains("Full reply", StringComparison.Ordinal));
+        runtime.AvailableEngines = [new("A", "首选"), new("ai-1", "同域服务"), new("ai-2", "${model}"), new("edge-local", "Edge 本地")];
+        var multi = Card(editor);
+        var selector = JsonNode.Parse(multi.TemplateJson)!["body"]!.AsArray().Single(e => e?["id"]?.ToString() == "retryEngine")!;
+        var fields = JsonNode.Parse(multi.DataJson)!;
+        string Resolved(JsonNode? binding) => fields[binding!.ToString()[2..^1]]!.ToString();
+        Check(selector["choices"]!.AsArray().Select(c => Resolved(c!["value"])).SequenceEqual(new[]{"ai-1","ai-2","edge-local"})
+            && Resolved(selector["choices"]![1]!["title"]) == "${model}" && !multi.TemplateJson.Contains("${model}"),
+            "full view lists all alternate instances in priority order and renders custom names literally");
+        multi.SubmitForm("""{"retryEngine":"removed-id"}""", """{"action":"retry-selected"}""");
+        Check(runtime.Calls.Count == 8, "a removed instance cannot be used by a stale selector");
+        multi.SubmitForm("""{"retryEngine":"ai-2"}""", """{"action":"retry-selected"}""");
+        var retry = await runtime.Call(8);
+        Check(retry.Engine == "ai-2" && retry.Source == fromEditor.Source && retry.Target == fromEditor.Target,
+            "retranslation reaches only the chosen AI instance using the same text and direction");
+        retry.Fail();
+        await Until(() => Card(editor).DataJson.Contains("failed", StringComparison.Ordinal));
+        Check(Card(editor).DataJson.Contains("Full reply") && runtime.AvailableEngines[0].Id == "A",
+            "unsuccessful multi-instance retranslation preserves prior reply and ordering");
+        var originalProfile = EngineProfile.NewAi() with {Name="Stable name", AiBaseUrl="https://before.example"};
+        var oldChoice = new UiEngine(originalProfile.Id, originalProfile.Name, Guid.NewGuid(), originalProfile);
+        var moved = oldChoice with { Profile = originalProfile with { AiBaseUrl="https://after.example" } };
+        Check(!oldChoice.Matches(moved.Revision,moved.Profile) && !oldChoice.Matches(Guid.NewGuid(),originalProfile),
+            "even unversioned endpoint edits and same-origin credential revision changes invalidate a rendered choice");
+        runtime.AvailableEngines = [new("A","A"), oldChoice, new("edge-local","Edge")];
+        var staleFull = Card(editor);
+        runtime.AvailableEngines = [new("A","A"), moved, new("edge-local","Edge")];
+        int before = runtime.Calls.Count;
+        staleFull.SubmitForm(new JsonObject { ["retryEngine"]=oldChoice.Id }.ToJsonString(), """{"action":"retry-selected"}""");
+        bool HasStaleNotice(IFormContent f) => JsonNode.Parse(f.DataJson)!.AsObject().Any(pair => pair.Value?.ToString()==UiEngine.ChangedMessage);
+        await Until(()=>HasStaleNotice(Card(editor)));
+        Check(runtime.Calls.Count == before && Card(editor).DataJson.Contains("Full reply"), "old full-page chooser sends nothing to a replaced endpoint and retains the result");
+        var fresh = Card(editor);
+        fresh.SubmitForm(new JsonObject { ["retryEngine"]=moved.Id }.ToJsonString(), """{"action":"retry-selected"}""");
+        var picked=await runtime.Call(before);
+        Check(picked.Selection == moved, "reopening the chooser sends the exact newly displayed profile");
+        picked.Succeed("New endpoint answer");
+
+        Query("manual"); Primary().Invoke(null);
+        var baseline=await runtime.Call(before + 1);baseline.Succeed("Entry retained");
+        await Until(()=>home.Title=="Entry retained" && home.MoreCommands.Any(c=>((ICommandContextItem)c).Title.Contains(moved.Name)));
+        var oldMenu=(IInvokableCommand)Action(moved.Name);
+        runtime.AvailableEngines=[new("A","A"),moved with {Revision=Guid.NewGuid()},new("edge-local","Edge")];
+        oldMenu.Invoke(null);
+        await Until(()=>home.Subtitle.Contains(UiEngine.ChangedMessage));
+        Check(home.Title=="Entry retained" && runtime.Calls.Count==before+2,
+            "old home-menu action rejects the changed settings revision without forwarding source text");
         Console.WriteLine($"{_passed} UI contract checks passed.");
     }
 
@@ -139,7 +187,7 @@ internal sealed class TestRuntime : ITranslateUiRuntime
         "mixed" => UiHomeMode.ChooseDirection, _ => UiHomeMode.Automatic,
     }, Detect(text));
     public UiTarget? Detect(string text) => text == "mixed" ? null : UiTarget.SimplifiedChinese;
-    public IReadOnlyList<UiEngine> AvailableEngines { get; } = [new("A", "A"), new("B", "B")];
+    public IReadOnlyList<UiEngine> AvailableEngines { get; set; } = [new("A", "A"), new("B", "B")];
     private readonly TestSettings _settings = new();
     public IContentPage CreateSettingsPage() => _settings;
     public ICommandResult Copy(string text) { Copies++; Clipboard = text; return CommandResult.KeepOpen(); }
@@ -149,9 +197,15 @@ internal sealed class TestRuntime : ITranslateUiRuntime
         await Program.Until(() => Calls.Count > index);
         return Calls.ToArray()[index];
     }
-    public Task<UiTranslation> TranslateAsync(string text, UiTarget target, string? onlyEngineId, CancellationToken token)
+    public Task<UiTranslation> TranslateAsync(string text, UiTarget target, UiEngine? selectedEngine, CancellationToken token)
     {
-        var pending = new Pending(text, target, onlyEngineId ?? "A");
+        if (selectedEngine is not null)
+        {
+            var now = AvailableEngines.FirstOrDefault(e => e.Id == selectedEngine.Id);
+            if (now is null || (selectedEngine.Profile is null ? selectedEngine != now : !selectedEngine.Matches(now.Revision,now.Profile)))
+                return Task.FromResult(new UiTranslation(false, "", "", "", UiEngine.ChangedMessage));
+        }
+        var pending = new Pending(text, target, selectedEngine?.Id ?? "A", selectedEngine);
         Calls.Enqueue(pending);
         return pending.Completion.Task;
     }
@@ -163,7 +217,7 @@ internal sealed class TestRuntime : ITranslateUiRuntime
     }
 }
 
-internal sealed record Pending(string Source, UiTarget Target, string Engine)
+internal sealed record Pending(string Source, UiTarget Target, string Engine, UiEngine? Selection = null)
 {
     public TaskCompletionSource<UiTranslation> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public void Succeed(string reply) => Completion.SetResult(new(true, reply, Engine, Engine, ""));

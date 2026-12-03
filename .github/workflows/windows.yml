@@ -13,10 +13,12 @@ jobs:
       - name: Test language detection, provider protocols and page interactions
         shell: pwsh
         run: |
-          foreach ($suite in 'Input','Engine','Ui','Settings') {
+          foreach ($suite in 'Input','Engine','Ui','Settings','Edge') {
             dotnet run --project "tests/Translate.${suite}Tests" -c Release
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          node --test tests/Translate.EdgeTests/bridge.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build tests/Translate.HostTests -c Release
       - name: Publish x64 development package
         shell: pwsh

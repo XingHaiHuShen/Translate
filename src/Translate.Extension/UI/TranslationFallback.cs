@@ -96,10 +96,9 @@ internal sealed partial class TranslationFallback : FallbackCommandItem
                     + (s.Message.Length == 0 ? "" : " · " + s.Message);
                 foreach (var other in _runtime.AvailableEngines.Where(e => e.Id != result.EngineId))
                 {
-                    string id = other.Id;
                     more.Add(new CommandContextItem(Guard($"用{other.Name}重译这一次", session, () =>
                     {
-                        if (!session.Read().Busy && ReferenceEquals(session.Read().Result, result)) session.Begin(onlyEngineId: id);
+                        if (!session.Read().Busy && ReferenceEquals(session.Read().Result, result)) session.Begin(selectedEngine: other);
                         return CommandResult.KeepOpen();
                     })));
                 }

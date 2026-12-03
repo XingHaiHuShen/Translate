@@ -4,6 +4,7 @@
     <Project Path="src/Translate.Extension/Translate.Extension.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Translate.EdgeTests/Translate.EdgeTests.csproj" />
     <Project Path="tests/Translate.EngineTests/Translate.EngineTests.csproj" />
     <Project Path="tests/Translate.HostTests/Translate.HostTests.csproj" />
     <Project Path="tests/Translate.InputTests/Translate.InputTests.csproj" />

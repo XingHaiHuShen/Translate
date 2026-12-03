@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Translate · Edge 本地翻译</title>
+<style nonce="__NONCE__">
+:root{color-scheme:light dark;font:16px/1.6 system-ui,sans-serif}body{max-width:40rem;margin:7vh auto;padding:1.5rem}h1{font-size:1.7rem}
+button{font:inherit;margin:.35em .6em .35em 0;padding:.4em .9em}p{margin:.7em 0}small{opacity:.78}
+</style></head><body>
+<h1>准备 Edge 本地翻译</h1>
+<p>此页面只在本机运行。点击下方按钮后，Edge 会下载所选方向的语言包。下载完成后可离线翻译。</p>
+<p id="status" role="status">正在检查中英语言包…</p>
+<div id="buttons" hidden><button id="ez">准备英文 → 简体中文</button><button id="ze">准备简体中文 → 英文</button><button id="finish">完成并返回</button></div>
+<small>使用 Translate 专属浏览器配置，不会读取个人 Edge 配置。语言包由浏览器管理。</small>
+<script nonce="__NONCE__">
+'use strict';
+const mode='__MODE__', direction='__DIRECTION__', base=location.pathname, status=document.querySelector('#status');
+const codes={ez:['en','zh-Hans'],ze:['zh-Hans','en']};
+const label={available:'已就绪',downloadable:'待下载',downloading:'正下载',unavailable:'不可用',missing:'未提供接口'};
+let states={ez:'missing',ze:'missing'}, controller=new AbortController(), busy=false, finished=false;
+async function post(name, data) {
+  const r=await fetch(base+name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store',credentials:'omit',redirect:'error'});
+  if(!r.ok) throw Error('local'); return r;
+}
+function options(key) {const [sourceLanguage,targetLanguage]=codes[key];return {sourceLanguage,targetLanguage};}
+async function check(){
+  if(typeof globalThis.Translator!=='function') { states={ez:'missing',ze:'missing'};return; }
+  for(const key of Object.keys(codes)) {try{let s=await Translator.availability(options(key));states[key]=Object.hasOwn(label,s)?s:'unavailable';}catch{states[key]='unavailable';}}
+}
+function render(){
+ status.textContent='英文 → 简体中文：'+label[states.ez]+'　｜　简体中文 → 英文：'+label[states.ze];
+ for(const k of Object.keys(codes)) document.getElementById(k).disabled=busy||!['downloadable','downloading'].includes(states[k]);
+ document.getElementById('finish').textContent=busy?'取消本次准备':'完成并返回';
+}
+async function finish(code,text=''){
+ if(finished)return; finished=true;
+ try{await post('result',{...states,code,text});}catch{status.textContent='本次连接已结束。请关闭此页并返回 Translate。';}
+}
+async function prepare(key){
+ if(busy||finished||!navigator.userActivation.isActive)return;
+ busy=true;render();status.textContent='正在准备语言包…';
+ let session,failed=false;
+ try{
+   // Invoke create inside this user's real click, before any await.
+   session=await Translator.create({...options(key),signal:controller.signal,monitor(m){
+     m.addEventListener('downloadprogress',e=>{if(Number.isFinite(e.loaded))status.textContent='正在下载 '+Math.round(e.loaded*100)+'%';});
+   }});
+ }catch(e){failed=true;}
+ finally{session?.destroy();busy=false;await check();render();}
+ if(failed&&!finished)status.textContent+='。Edge 未能准备语言包，可以重新尝试。';
+ if(states.ez==='available'&&states.ze==='available'){status.textContent='两个方向均已就绪。现在可以返回 Translate。';await finish('ready');}
+}
+async function run(){
+ await check();
+ if(mode==='prepare'){
+   document.getElementById('buttons').hidden=false;render();
+   for(const key of Object.keys(codes))document.getElementById(key).onclick=()=>prepare(key);
+   document.getElementById('finish').onclick=()=>{controller.abort();void finish('checked');};
+   if(Object.values(states).every(v=>v==='available')) await finish('ready');
+   return;
+ }
+ if(mode==='check'){await finish('checked');return;}
+ // A normal translation never initiates a download. The native side releases
+ // the input only after the browser has created an already-installed translator.
+ if(states[direction]!=='available'){await finish('not-ready');return;}
+ let session;
+ try{
+   session=await Translator.create({...options(direction),signal:controller.signal});
+   const {text}=await(await post('input',{...states})).json();
+   const translated=await session.translate(text,{signal:controller.signal});
+   if(typeof translated==='string'&&translated.trim())await finish('translated',translated);
+   else await finish('empty');
+ }catch(e){await finish(e.name==='NotAllowedError'?'activation':'failure');}
+ finally{session?.destroy();}
+}
+addEventListener('pagehide',()=>controller.abort(),{once:true});
+void run().catch(()=>finish('failure'));
+</script><img src="hold" alt="" hidden></body></html>

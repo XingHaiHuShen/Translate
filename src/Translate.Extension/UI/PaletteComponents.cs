@@ -33,7 +33,7 @@ internal sealed partial class UiCard : FormContent
         {
             foreach (var (key, val) in obj.ToArray())
             {
-                if ((key == "text" || key == "value") && val is JsonValue v && v.TryGetValue<string>(out var str))
+                if (key is "text" or "value" or "title" && val is JsonValue v && v.TryGetValue<string>(out var str))
                 {
                     var id = $"field{data.Count}";
                     data[id] = str;

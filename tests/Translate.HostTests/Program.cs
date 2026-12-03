@@ -152,45 +152,62 @@ internal static class Program
         Check(card.GetProperty("actions").EnumerateArray().Any(x=>x.GetProperty("id").GetString() == "copy"), "Copy action is available (never invoked by this test)");
     }
 
+    private static IEnumerable<JsonElement> Objects(JsonElement node)
+    {
+        if (node.ValueKind == JsonValueKind.Object)
+        {
+            yield return node;
+            foreach (var property in node.EnumerateObject())
+                foreach (var child in Objects(property.Value)) yield return child;
+        }
+        else if (node.ValueKind == JsonValueKind.Array)
+            foreach (var item in node.EnumerateArray())
+                foreach (var child in Objects(item)) yield return child;
+    }
+
+    private static string Prop(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString()! : "";
     private static string[] ActionIds(JsonElement card) =>
-        card.TryGetProperty("actions", out var array)
-        ? array.EnumerateArray().Select(x => x.GetProperty("id").GetString() ?? "").ToArray() : [];
+        Objects(card).Where(x => Prop(x, "type") == "Action.Submit").Select(x => Prop(x, "id")).ToArray();
 
     private static string InspectSettings(IContentPage page)
     {
         // Read only. In particular, normal discovery never navigates away from an unsaved editor.
         var forms = page.GetContent().Select(c => c.As<IFormContent>()).ToArray();
-        Check(forms.Length >= 2, "Settings are embedded Adaptive Cards with navigation and an editable panel");
+        Check(forms.Length == 2, "Exactly two embedded settings cards, with no reserved status card");
         using var nav = JsonDocument.Parse(forms[0].TemplateJson);
-        string[] expected = ["home", "baidu", "ai", "test"];
-        Check(expected.All(ActionIds(nav.RootElement).Contains), "Home, Baidu, AI and engine tests are available in the embedded settings");
+        string[] expected = ["home", "baidu", "ai", "edge", "test"];
+        Check(expected.All(ActionIds(nav.RootElement).Contains), "Home, Baidu, AI profiles, local Edge and speed tests share native settings");
+        Check(Objects(nav.RootElement).Any(x => x.TryGetProperty("$when", out _)), "Status message appears conditionally inside the existing card");
         foreach (var form in forms)
         {
             using var doc = JsonDocument.Parse(form.TemplateJson);
             var root = doc.RootElement;
-            if (!root.TryGetProperty("actions", out var actions)) continue;
-            Check(!actions.EnumerateArray().Any(a =>
-                a.GetProperty("type").GetString() == "Action.OpenUrl" ||
-                (a.TryGetProperty("id", out var id) && id.GetString() == "open") ||
-                (a.TryGetProperty("title", out var label) && label.GetString()?.Contains("打开") == true)),
+            Check(!Objects(root).Any(a => Prop(a, "type") == "Action.OpenUrl" || Prop(a, "id") == "open"),
                 "This settings card never redirects to a separate settings window");
         }
         using var editorJson = JsonDocument.Parse(forms[^1].TemplateJson);
         var editor = editorJson.RootElement;
-        var inputs = editor.GetProperty("body").EnumerateArray()
-            .Where(x => x.GetProperty("type").GetString()!.StartsWith("Input.", StringComparison.Ordinal)).ToArray();
+        var inputs = Objects(editor).Where(x => Prop(x, "type").StartsWith("Input.", StringComparison.Ordinal)).ToArray();
         var ids = inputs.Select(x => x.GetProperty("id").GetString()).ToArray();
         var buttons = ActionIds(editor);
         foreach (var field in inputs.Where(i => i.GetProperty("id").GetString()!.StartsWith("newKey", StringComparison.Ordinal)))
             Check(field.GetProperty("style").GetString() == "password" && !field.TryGetProperty("value", out _),
                   "Secret editor uses a masked PasswordBox with no stored value bound into the card");
         string current;
-        if (ids.Contains("order") && ids.Contains("mode") && ids.Contains("shortcut")) current = "home";
+        if (ids.Contains("mode") && ids.Contains("shortcut"))
+        {
+            current = "home";
+            Check(!ids.Contains("order") && (!ids.Contains("moveId") || ids.Contains("movePosition")
+                && buttons.Contains("move") && buttons.Any(x => x.StartsWith("up/")) && buttons.Any(x => x.StartsWith("down/"))),
+                "Priority editor exposes instance moves instead of a preset order");
+        }
         else if (ids.Contains("account") && ids.Contains("advanced") && ids.Contains("enabled")) current = "baidu";
-        else if (ids.Contains("endpoint") && ids.Contains("model") && ids.Contains("prompt") && ids.Contains("enabled")) current = "ai";
-        else if (buttons.Contains("test-baidu") && buttons.Contains("test-ai") && buttons.Contains("test-all")) current = "test";
+        else if (buttons.Contains("add-ai")) current = "ai";  // Also valid when the last AI profile was removed.
+        else if (buttons.Contains("edge-check") || ids.Contains("enabled") && buttons.Contains("test-this")) current = "edge";
+        else if (buttons.Contains("test-one") && buttons.Contains("test-all") || !buttons.Any() && !inputs.Any()) current = "test";
         else throw new InvalidOperationException("The current embedded editor has no recognized configuration fields or probe controls.");
-        Check(current == "test" || buttons.Contains("save"), "Current settings section supplies real configuration or explicit probe controls");
+        Check(current is "test" or "ai" || buttons.Contains("save"), "Current section provides configuration, profile management or test results");
         return current;
     }
 
@@ -203,7 +220,7 @@ internal static class Program
         try
         {
             // Only fixed navigation IDs reach this callback. Never invoke save/reset/remove/probe.
-            foreach (var section in new[] { "home", "baidu", "ai", "test" })
+            foreach (var section in new[] { "home", "baidu", "ai", "edge", "test" })
             {
                 Navigate(section);
                 Check(InspectSettings(settings) == section, "Read embedded settings section: " + section);

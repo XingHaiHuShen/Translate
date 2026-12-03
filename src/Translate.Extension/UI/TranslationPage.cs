@@ -43,6 +43,7 @@ internal sealed partial class TranslationPage : ContentPage
             var s = session.Read();
             List<object> body = [UiCard.Label("原文", true)];
             List<object> actions = [];
+            UiEngine[] offered = [];
             if (s.Busy)
             {
                 body.Add(UiCard.Plain(s.Text));
@@ -64,18 +65,25 @@ internal sealed partial class TranslationPage : ContentPage
                 if (!s.Busy) actions.Add(UiCard.Button("copy", "复制完整译文"));
                 if (!s.Busy)
                 {
-                    foreach (var other in _runtime.AvailableEngines.Where(e => e.Id != result.EngineId))
-                        actions.Add(UiCard.Button("engine/" + other.Id, $"用{other.Name}重译这一次"));
+                    var others = offered = _runtime.AvailableEngines.Where(e => e.Id != result.EngineId).ToArray();
+                    if (others.Length == 1)
+                        actions.Add(UiCard.Button("engine/" + others[0].Id, $"用{others[0].Name}重译这一次"));
+                    else if (others.Length > 1)
+                    {
+                        body.Add(new { type = "Input.ChoiceSet", id = "retryEngine", label = "换一个引擎", style = "compact",
+                            value = others[0].Id, choices = others.Select(e => new { title = e.Name, value = e.Id }).ToArray() });
+                        actions.Add(UiCard.Button("retry-selected", "用所选引擎重译这一次"));
+                    }
                 }
             }
             if (!string.IsNullOrEmpty(s.Message)) body.Add(UiCard.Plain(s.Message));
             // v0.102's form host handles Action.OpenUrl, while ShellViewModel doesn't handle GoToPage results.
             actions.Add(new { type = "Action.OpenUrl", title = "翻译设置与测速", url = SettingsNavigation.Uri });
-            return [new UiCard([.. body], [.. actions], (action, inputs) => Submit(session, action, inputs))];
+            return [new UiCard([.. body], [.. actions], (action, inputs) => Submit(session, s.Result, offered, action, inputs))];
         }
     }
 
-    private ICommandResult Submit(TranslationSession expected, string action, JsonObject inputs)
+    private ICommandResult Submit(TranslationSession expected, UiTranslation? shownResult, UiEngine[] offered, string action, JsonObject inputs)
     {
         lock (_gate)
         {
@@ -94,14 +102,16 @@ internal sealed partial class TranslationPage : ContentPage
                     return _runtime.Copy(s.Result.Text);
                 return CommandResult.ShowToast("原文或目标语言已修改，请先翻译当前原文。");
             }
-            string? engine = action.StartsWith("engine/", StringComparison.Ordinal) ? action[7..] : null;
+            string? engine = action == "retry-selected" ? UiCard.Field(inputs, "retryEngine")
+                : action.StartsWith("engine/", StringComparison.Ordinal) ? action[7..] : null;
             if (action != "submit" && engine is null) return CommandResult.KeepOpen();
             if (string.IsNullOrWhiteSpace(text)) return CommandResult.ShowToast("请输入原文。");
             if (target is null) return CommandResult.ShowToast("请在目标语言中选择英文或简体中文。");
             if (engine is not null && (s.Text != text || target != s.Target || s.Result is null))
                 return CommandResult.ShowToast("原文或目标语言已修改，请先翻译当前原文。");
-            if (engine is not null && !_runtime.AvailableEngines.Any(e => e.Id == engine))
-                return CommandResult.ShowToast("此引擎尚未启用或配置。");
+            UiEngine? selection = engine is null ? null : offered.FirstOrDefault(e => e.Id == engine);
+            if (engine is not null && (selection is null || !ReferenceEquals(shownResult, s.Result) || s.Result?.EngineId == engine))
+                return CommandResult.ShowToast("请从当前译文的可用引擎列表重新选择。");
             if (s.Text != text || s.Target != target)
             {
                 expected.Changed -= OnChange;
@@ -109,7 +119,7 @@ internal sealed partial class TranslationPage : ContentPage
                 _session.Changed += OnChange;
             }
             _explicitDirection = force;
-            if (_session.Read().Result is null || engine is not null) _session.Begin(onlyEngineId: engine);
+            if (_session.Read().Result is null || selection is not null) _session.Begin(selectedEngine: selection);
             return CommandResult.KeepOpen();
         }
     }

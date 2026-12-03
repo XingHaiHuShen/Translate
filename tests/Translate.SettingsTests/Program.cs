@@ -3,122 +3,158 @@ using System.Text.Json.Nodes;
 using Translate.Core;
 using Translate.Extension;
 
-// Exercises the real CmdPal SDK cards and JSON persistence without activating
-// CmdPal, touching the Windows credential vault, or contacting a provider.
+// The only storage is this invocation's temporary directory and in-memory vault.
+// The service cannot obtain cloud keys and uses a synthetic Edge adapter.
 var temp = Directory.CreateTempSubdirectory("translate-settings-tests-");
-string file = Path.Combine(temp.FullName, "settings.json");
+var file = Path.Combine(temp.FullName, "settings.json");
 using var mutex = new Mutex();
-var keys = new Dictionary<(EngineId Id, string Origin), string>();
-var store = new SettingsStore(temp.FullName,
-    (id, origin) => keys.GetValueOrDefault((id, origin)),
-    (id, origin, value) =>
-    {
-        if (value == null) keys.Remove((id, origin));
-        else keys[(id, origin)] = value;
-    }, mutex);
-// Test credentials are deliberately unreachable from the translation service.
-int secretLookups = 0;
-using var service = new TranslationService(() => store.Load().Engines, (_, _) =>
+var keys = new Dictionary<(EngineId, string), string>();
+const string oldOrigin = "https://api.deepseek.com", otherOrigin = "https://other.invalid";
+keys[(EngineId.Ai, oldOrigin)] = "old-synthetic-key";
+var store = new SettingsStore(temp.FullName, (e, b) => keys.GetValueOrDefault((e, b)), (e, b, v) => { if (v == null) keys.Remove((e, b)); else keys[(e, b)] = v; }, mutex);
+int reads = 0, checks = 0, preparations = 0, passed = 0;
+var local = new TestLocal();
+using var service = new TranslationService(() => store.Load().Engines, (_, _) => { Interlocked.Increment(ref reads); return null; }, local);
+var page = new EmbeddedSettingsPage(service, store,
+    _ => { Interlocked.Increment(ref checks); return Task.FromResult("Test runtime available"); },
+    _ => { Interlocked.Increment(ref preparations); return Task.FromResult("Test preparation complete"); });
+void Check(bool result, string message) { if (!result) throw new InvalidOperationException(message); Console.WriteLine("PASS " + message); passed++; }
+bool Wait(Func<bool> predicate) => SpinWait.SpinUntil(predicate, TimeSpan.FromSeconds(5));
+UiCard Nav() => (UiCard)page.GetContent()[0];
+UiCard Edit() => (UiCard)page.GetContent()[^1];
+JsonObject Data(UiCard c) => JsonNode.Parse(c.DataJson)!.AsObject();
+JsonObject Template(UiCard c) => JsonNode.Parse(c.TemplateJson)!.AsObject();
+JsonArray ExpandedBody(UiCard c) => JsonNode.Parse(new AdaptiveCards.Templating.AdaptiveCardTemplate(c.TemplateJson)
+    .Expand(c.DataJson))!["body"]!.AsArray();
+string Text(UiCard c) => string.Join("\n", Data(c).Select(x => x.Value?.ToString()));
+string Notice() => Data(Nav())["notice"]?.ToString() ?? "";
+IEnumerable<JsonObject> Nodes(JsonNode? node)
 {
-    Interlocked.Increment(ref secretLookups);
-    return null;
-});
-var page = new EmbeddedSettingsPage(service, store);
-var passed = 0;
-void Check(bool result, string name)
-{
-    if (!result) throw new InvalidOperationException(name);
-    Console.WriteLine("PASS " + name);
-    passed++;
+    if (node is JsonObject obj) { yield return obj; foreach (var child in obj) foreach (var item in Nodes(child.Value)) yield return item; }
+    else if (node is JsonArray arr) foreach (var child in arr) foreach (var item in Nodes(child)) yield return item;
 }
-UiCard Editor() => (UiCard)page.GetContent()[^1];
-void Post(UiCard card, string action, object fields) =>
-    card.SubmitForm(JsonSerializer.Serialize(fields), JsonSerializer.Serialize(new { action }));
-void Navigate(string group) => Post((UiCard)page.GetContent()[0], group, new { });
-JsonObject? Password(UiCard card) => JsonNode.Parse(card.TemplateJson)!["body"]!.AsArray()
-    .OfType<JsonObject>().SingleOrDefault(x => (string?)x["style"] == "password");
-string KeyId() => (string)Password(Editor())!["id"]!;
-Dictionary<string,string> Ai(string endpoint, string keyId, string secret = "", string prompt = "测试提示词") => new()
+Dictionary<string, string> Form(UiCard c)
 {
-    ["enabled"] = "on", ["prompt"] = prompt, ["model"] = "test-model",
-    ["endpoint"] = endpoint, [keyId] = secret
-};
-string CardData() => string.Join("\n", JsonNode.Parse(Editor().DataJson)!.AsObject()
-    .Select(x => x.Value?.ToString()));
-bool Eventually(Func<bool> check) => SpinWait.SpinUntil(check, TimeSpan.FromSeconds(5));
+    var data = Data(c); var fields = new Dictionary<string, string>();
+    foreach (var n in Nodes(Template(c)).Where(n => n["type"]?.ToString().StartsWith("Input.") == true))
+    {
+        if (n["id"]?.ToString() is not { } id) continue;
+        var value = n["value"]?.ToString() ?? "";
+        if (value.StartsWith("${") && value.EndsWith('}')) value = data[value[2..^1]]?.ToString() ?? "";
+        fields[id] = value;
+    }
+    return fields;
+}
+string Key() => Form(Edit()).Keys.Single(x => x.StartsWith("newKey"));
+void Send(UiCard c, string action, params (string Id, string Value)[] changes)
+{
+    var fields = Form(c); foreach (var (id, value) in changes) fields[id] = value;
+    c.SubmitForm(JsonSerializer.Serialize(fields), JsonSerializer.Serialize(new { action }));
+}
+void Group(string section) => Send(Nav(), section);
+EngineProfile[] Profiles() => store.Load().Engines.GetProfiles();
+EngineProfile ById(string id) => Profiles().Single(p => p.Id == id);
+string[] Order() => Profiles().Select(p => p.Id).ToArray();
+string? Credential(string id) { var p = ById(id); return store.ReadSecret(p.Kind, TranslationService.CredentialBinding(p)!); }
 
 try
 {
-    Check(page.Id == "translate.settings" && page.GetContent().Length == 3, "settings render as embedded SDK content");
-    Post(Editor(), "save", new { mode = "manual", shortcut = "on", order = "ai" });
-    Check(store.Load().ShortcutEnabled && store.Load().Engines.AiFirst, "homepage mode, shortcut and priority save");
-    var firstRevision = store.Load().Revision;
+    // A real v1 file: no Profiles property, a non-default order, and a legacy
+    // credential stored under the historical origin-only target.
+    File.WriteAllText(file, """{"Engines":{"AiFirst":true,"AiModel":"legacy-model","BaiduAppId":"12345"}}""");
+    Check(Order().SequenceEqual(["ai", "baidu", "edge-local"]) && ById("ai").AiModel == "legacy-model" && Credential("ai") == "old-synthetic-key", "legacy settings and key migrate with Edge last");
+    Check(page.GetContent().Length == 2 && Data(Nav())["hasNotice"]!.GetValue<bool>() == false && Nodes(Template(Nav())).Any(x => x["$when"]?.ToString() == "${hasNotice}"), "empty notice has no card or visible element");
+    int initialBlocks = ExpandedBody(Nav()).Count;
+    Check(ExpandedBody(Nav()).All(n => !string.IsNullOrWhiteSpace(n?["text"]?.ToString())),
+        "host template expansion removes the empty status block entirely");
+    Send(Edit(), "up/edge-local", ("mode", "auto"), ("shortcut", "on"));
+    Check(Order().SequenceEqual(["ai", "edge-local", "baidu"]) && !store.Load().AutoPreview && !store.Load().ShortcutEnabled, "row movement persists only priority");
+    Check(Form(Edit())["mode"] == "auto" && Form(Edit())["shortcut"] == "on", "unsaved homepage draft survives immediate reorder");
+    Send(Edit(), "move", ("moveId", "baidu"), ("movePosition", "1"));
+    Check(Order().SequenceEqual(["baidu", "ai", "edge-local"]), "direct position changes arbitrarily ordered list");
+    Send(Edit(), "save"); Check(store.Load().AutoPreview && store.Load().ShortcutEnabled, "homepage draft saved on explicit submit");
+    Check(JsonNode.Parse(File.ReadAllText(file))!["Engines"]!["Profiles"]!.AsArray().Count == 3 && Credential("ai") == "old-synthetic-key", "explicit save persists upgraded schema and preserves v1 key");
 
-    Navigate("baidu");
-    Check(Password(Editor()) == null, "new Baidu account requires a saved APP ID before secret entry");
-    Post(Editor(), "save", new { account = "synthetic-app", enabled = "on", advanced = "off" });
-    var key = KeyId();
-    Post(Editor(), "save", new Dictionary<string,string> {
-        ["account"]="synthetic-app", ["enabled"]="on", ["advanced"]="off", [key]="synthetic-baidu"
-    });
-    Check(store.ReadSecret(EngineId.Baidu, "synthetic-app") == "synthetic-baidu", "Baidu key stored by APP ID");
+    Check(Wait(() => Notice().Contains("已保存首页设置")) && ExpandedBody(Nav()).Count == initialBlocks + 1
+        && ExpandedBody(Nav()).Last()!["text"]!.ToString() == "已保存首页设置。", "successful save adds one inline text block");
+    Group("baidu");
+    Check(Wait(() => Notice().Length == 0) && ExpandedBody(Nav()).Count == initialBlocks, "clearing the notice collapses its space again");
+    Send(Edit(), "save", (Key(), "synthetic-baidu-key"));
+    Check(Credential("baidu") == "synthetic-baidu-key", "Baidu key remains bound to APP ID");
 
-    Navigate("ai");
-    var endpoint = store.Load().Engines.AiBaseUrl;
-    var origin = TranslationService.GetAiOrigin(endpoint)!;
-    var beforeSave = Editor(); key = KeyId();
-    Check(!Password(beforeSave)!.ContainsKey("value") && JsonNode.Parse(beforeSave.TemplateJson)!["version"]!.ToString()=="1.5",
-        "AI password input uses 1.5 password style and omits value");
-    Post(beforeSave, "save", Ai(endpoint, key, "synthetic-ai"));
-    Check(store.ReadSecret(EngineId.Ai, origin) == "synthetic-ai" && store.Load().Engines.AiPrompt=="测试提示词", "AI key and prompt save");
-    var rendered = Editor();
-    Check(KeyId() != key && !rendered.TemplateJson.Contains("synthetic-ai") && !rendered.DataJson.Contains("synthetic-ai")
-        && !rendered.StateJson.Contains("synthetic-ai") && !File.ReadAllText(file).Contains("synthetic-ai") && !File.ReadAllText(file).Contains("synthetic-baidu"),
-        "stored keys absent from fresh card and JSON, password element replaced");
-    Post(beforeSave, "save", Ai(endpoint, key, "stale-value"));
-    Check(store.ReadSecret(EngineId.Ai, origin) == "synthetic-ai", "replayed old form cannot replace key");
-    const string other = "https://other.invalid";
-    Post(Editor(), "save", Ai(other, KeyId(), "old-origin-key"));
-    Check(store.Load().Engines.AiBaseUrl == endpoint && store.ReadSecret(EngineId.Ai, other) == null,
-        "simultaneous origin and typed key change rejected");
-    Post(Editor(), "reset", Ai(endpoint, KeyId()));
-    Check(store.Load().Engines.AiPrompt == TranslationSettings.DefaultPrompt, "restore default prompt");
-    Post(Editor(), "test-this", Ai(endpoint, KeyId(), "unsaved"));
-    Check(Password(Editor()) != null && secretLookups==0, "provider test blocks unsaved key");
-    Post(Editor(), "save", Ai(other, KeyId()));
-    Check(store.ReadSecret(EngineId.Ai, origin) == null && store.ReadSecret(EngineId.Ai, other) == null,
-        "changing origin forgets old key without forwarding it");
-    Post(Editor(), "save", Ai(other, KeyId(), "new-origin-key"));
-    Post(Editor(), "remove", Ai(other, KeyId()));
-    Check(store.ReadSecret(EngineId.Ai, other) == null, "explicit remove clears only selected service");
+    Group("ai"); var oldCard = Edit(); var oldKey = Key();
+    var password = Nodes(Template(oldCard)).Single(n => n["style"]?.ToString() == "password");
+    Check(!password.ContainsKey("value") && Template(oldCard)["version"]!.ToString() == "1.5", "password control never prefills saved key");
+    Send(oldCard, "save", ("name", "DeepSeek daily"), (oldKey, "first-synthetic-key"), ("prompt", "custom A"));
+    Check(ById("ai").Name == "DeepSeek daily" && Credential("ai") == "first-synthetic-key" && Key() != oldKey, "renaming a profile and rotating its key preserves ID, resets field");
+    Send(oldCard, "save", (oldKey, "stale-synthetic-key"));
+    Check(Credential("ai") == "first-synthetic-key", "replayed form cannot change key");
+    Send(Edit(), "add-ai");
+    var extra = Profiles().Single(p => p.Kind == EngineId.Ai && p.Id != "ai").Id;
+    Check(!ById(extra).Enabled && Credential(extra) == null && Order()[^1] == "edge-local", "new AI is separately named, disabled and inserted before last local fallback");
+    Send(Edit(), "save", ("name", "Second"), ("model", "second-model"), ("prompt", "custom B"), ("enabled", "on"), (Key(), "second-synthetic-key"));
+    Check(Credential(extra) == "second-synthetic-key" && Credential("ai") == "first-synthetic-key" && ById(extra).AiModel == "second-model", "same-origin AI credentials and models stay independent");
+    Check(!File.ReadAllText(file).Contains("synthetic-key") && !Edit().TemplateJson.Contains("second-synthetic-key") && !Edit().DataJson.Contains("second-synthetic-key") && !Edit().StateJson.Contains("second-synthetic-key"), "no secret leaks to card, state or JSON");
+    var dirty = Edit(); Send(dirty, "test-this", (Key(), "unsaved-key"));
+    Check(Wait(() => Notice().Contains("先保存")) && ReferenceEquals(dirty, Edit()) && reads == 0, "validation shows inline notice without replacing unsaved inputs or testing");
+    Send(Edit(), "save", ("endpoint", otherOrigin), (Key(), "wrong-binding"));
+    Check(ById(extra).AiBaseUrl == oldOrigin && Credential(extra) == "second-synthetic-key", "address and typed key change rejected together");
+    Send(Edit(), "save", ("endpoint", otherOrigin));
+    Check(Credential(extra) == null && Credential("ai") == "first-synthetic-key", "origin change clears only the selected instance's key");
+    Send(Edit(), "save", (Key(), "new-origin-synthetic-key")); Send(Edit(), "reset");
+    Check(ById(extra).AiPrompt == TranslationSettings.DefaultPrompt && ById("ai").AiPrompt == "custom A", "prompt reset is instance-specific");
+    Send(Edit(), "remove"); Check(Credential(extra) == null && Credential("ai") == "first-synthetic-key", "removing a key leaves sibling alone");
+    Send(Edit(), "save", (Key(), "to-delete-synthetic-key"));
+    Send(Edit(), "select-ai", ("selectedAi", "ai")); Check(Form(Edit())["name"] == "DeepSeek daily", "profile picker switches editor by stable ID");
+    Send(Edit(), "select-ai", ("selectedAi", extra)); Send(Edit(), "delete"); Check(Profiles().Any(p => p.Id == extra), "delete waits for confirmation");
+    Send(Edit(), "delete-confirm"); Check(Profiles().All(p => p.Id != extra) && !keys.Values.Contains("to-delete-synthetic-key") && Credential("ai") == "first-synthetic-key", "confirmed deletion removes only selected profile and credential");
 
-    Navigate("home");
-    var staleEditor = Editor();
-    var beforeExternalWrite = store.Load();
-    var second = new SettingsStore(temp.FullName, (_,_) => null, (_,_,_)=>{},mutex);
-    second.Save(beforeExternalWrite with { ShortcutEnabled=false }, beforeExternalWrite.Revision, null,null);
-    Post(staleEditor, "save", new { mode="auto",shortcut="on",order="baidu" });
-    Check(!store.Load().ShortcutEnabled && !store.Load().AutoPreview, "stale settings editor cannot overwrite newer revision");
-    try { second.Save(store.Load(), firstRevision,null,null); throw new InvalidOperationException("old revision accepted"); }
-    catch (ConfigurationConflict) { Check(true, "stale disk write blocked"); }
+    Group("home"); var stale = Edit(); var prior = store.Load();
+    var second = new SettingsStore(temp.FullName, (_, _) => null, (_, _, _) => { }, mutex);
+    second.Save(prior with { AutoPreview = false }, prior.Revision);
+    Send(stale, "save", ("mode", "auto")); Check(!store.Load().AutoPreview, "stale editor cannot overwrite a newer revision");
 
-    Navigate("test");
-    Editor().SubmitForm("{}", "{}");
-    Check(secretLookups==0, "navigation, saves and empty host submits never start tests");
-    Post(Editor(), "test-all", new {});
+    Group("edge"); Check(reads == 0 && checks == 0 && preparations == 0, "opening settings never checks, prepares or tests services");
+    Send(Edit(), "edge-check");
 #if TRANSLATE_SIMULATED
-    Check(Eventually(()=>CardData().Contains("模拟版")) && secretLookups==0, "simulated build never probes configured services");
+    Check(Wait(()=>Text(Edit()).Contains("模拟版"))&&checks==0,"simulated build skips Edge runtime checks");
+    Send(Edit(),"edge-prepare");Check(preparations==0,"simulated build skips language downloads");
 #else
-    Check(Eventually(()=>CardData().Contains("跳过") && CardData().Contains("API Key") && CardData().Contains("专用密钥")),
-        "explicit test-all reports both missing credentials locally");
-    Check(secretLookups==2, "explicit test probed only the two configured engines");
+    Check(Wait(() => Text(Edit()).Contains("Test runtime available")) && checks == 1, "explicit Edge status uses injected device check");
+    Send(Edit(), "edge-prepare"); Check(Wait(() => Text(Edit()).Contains("Test preparation complete")) && preparations == 1, "only explicit preparation calls model setup");
 #endif
+    Group("test"); Edit().SubmitForm("{}", "{}");
+    Check(reads == 0 && local.Calls == 0, "ordinary rendering and empty host submissions never translate");
+    Send(Edit(), "test-one", ("testId", "edge-local"));
+#if TRANSLATE_SIMULATED
+    Check(Wait(()=>Text(Edit()).Contains("模拟版"))&&reads==0&&local.Calls==0,"simulated test button does not contact providers");
+#else
+    Check(Wait(() => Text(Edit()).Contains("mock local result")) && local.Calls == 1 && reads == 0, "test one targets only selected local instance");
+    Send(Edit(), "test-all"); Check(Wait(() => Text(Edit()).Contains("跳过") && Text(Edit()).Contains("mock local result")) && local.Calls == 2 && reads == 2, "all-enabled test includes local and reports missing cloud credentials");
+#endif
+    const string broken = "{broken: corrupt configuration";
+    File.WriteAllText(file, broken);
+    var disabled = store.Load();
+    Check(store.LoadWarning != null && !disabled.AutoPreview && !disabled.ShortcutEnabled &&
+        disabled.Engines.GetProfiles().All(p => !p.Enabled), "damaged settings force manual mode and disable every destination");
+    int probes = 0;
+    using (var isolated = new TranslationService(() => store.Load().Engines, (e, b) => { probes++; return keys.GetValueOrDefault((e, b)); }, local))
+    {
+        try { isolated.TranslateAsync("private text", TargetLanguage.English).GetAwaiter().GetResult(); throw new InvalidOperationException("should not translate"); }
+        catch (TranslationException) { Check(probes == 0, "previously saved credentials unreachable while settings unreadable"); }
+    }
+    try { store.Save(disabled, disabled.Revision); throw new InvalidOperationException("overwrote damaged settings"); }
+    catch (ConfigurationConflict) { Check(File.ReadAllText(file) == broken, "failed config blocks ordinary writes and preserves original bytes"); }
     Console.WriteLine($"{passed} embedded settings checks passed.");
 }
 finally
 {
-    // Only this invocation owns the newly allocated directory and this file.
-    try { File.Delete(file); temp.Delete(recursive:false); }
-    catch (IOException) { }
-    catch (UnauthorizedAccessException) { }
+    try { File.Delete(file); temp.Delete(recursive: false); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+}
+
+internal sealed class TestLocal : ILocalTranslator
+{
+    internal int Calls;
+    public string? AvailabilityIssue => null;
+    public Task<string> TranslateAsync(string text, TargetLanguage target, CancellationToken ct) { Interlocked.Increment(ref Calls); return Task.FromResult("mock local result"); }
 }
