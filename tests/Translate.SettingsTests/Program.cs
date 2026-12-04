@@ -67,12 +67,13 @@ try
     int initialBlocks = ExpandedBody(Nav()).Count;
     Check(ExpandedBody(Nav()).All(n => !string.IsNullOrWhiteSpace(n?["text"]?.ToString())),
         "host template expansion removes the empty status block entirely");
-    Send(Edit(), "up/edge-local", ("mode", "auto"), ("shortcut", "on"));
-    Check(Order().SequenceEqual(["ai", "edge-local", "baidu"]) && !store.Load().AutoPreview && !store.Load().ShortcutEnabled, "row movement persists only priority");
-    Check(Form(Edit())["mode"] == "auto" && Form(Edit())["shortcut"] == "on", "unsaved homepage draft survives immediate reorder");
+    Check(Form(Edit())["dictionary"] == "on" && store.Load().DictionaryEnabled, "legacy settings default to local word lookup");
+    Send(Edit(), "up/edge-local", ("mode", "auto"), ("shortcut", "on"), ("dictionary", "off"));
+    Check(Order().SequenceEqual(["ai", "edge-local", "baidu"]) && !store.Load().AutoPreview && !store.Load().ShortcutEnabled && store.Load().DictionaryEnabled, "row movement persists only priority");
+    Check(Form(Edit())["mode"] == "auto" && Form(Edit())["shortcut"] == "on" && Form(Edit())["dictionary"] == "off", "unsaved homepage draft survives immediate reorder");
     Send(Edit(), "move", ("moveId", "baidu"), ("movePosition", "1"));
     Check(Order().SequenceEqual(["baidu", "ai", "edge-local"]), "direct position changes arbitrarily ordered list");
-    Send(Edit(), "save"); Check(store.Load().AutoPreview && store.Load().ShortcutEnabled, "homepage draft saved on explicit submit");
+    Send(Edit(), "save"); Check(store.Load().AutoPreview && store.Load().ShortcutEnabled && !store.Load().DictionaryEnabled, "homepage draft including word lookup saved on explicit submit");
     Check(JsonNode.Parse(File.ReadAllText(file))!["Engines"]!["Profiles"]!.AsArray().Count == 3 && Credential("ai") == "old-synthetic-key", "explicit save persists upgraded schema and preserves v1 key");
 
     Check(Wait(() => Notice() == "已保存。") && ExpandedBody(Nav()).Count == initialBlocks + 1

@@ -34,8 +34,8 @@ public sealed partial class EmbeddedSettingsPage
                 if (section == Section.Home)
                 {
                     var mode = Get("mode"); if (mode is not ("manual" or "auto")) throw new ArgumentException("首页模式无效。");
-                    bool shortcut = Flag("shortcut");
-                    if (action == "save") { _store.Save(shown with { AutoPreview = mode == "auto", ShortcutEnabled = shortcut }, shown.Revision); _homeDraft = null; Saved("已保存。"); }
+                    bool shortcut = Flag("shortcut"), dictionary = Flag("dictionary");
+                    if (action == "save") { _store.Save(shown with { AutoPreview = mode == "auto", ShortcutEnabled = shortcut, DictionaryEnabled = dictionary }, shown.Revision); _homeDraft = null; Saved("已保存。"); }
                     else if (action == "move" || action.StartsWith("up/", StringComparison.Ordinal) || action.StartsWith("down/", StringComparison.Ordinal))
                     {
                         string id = action == "move" ? Get("moveId") : action[(action.IndexOf('/') + 1)..];
@@ -44,7 +44,7 @@ public sealed partial class EmbeddedSettingsPage
                         if (from < 0 || to < 0 || to >= list.Count) throw new ArgumentException("请选择引擎和目标位置。");
                         if (from != to)
                         {
-                            _homeDraft = (mode, shortcut ? "on" : "off");
+                            _homeDraft = (mode, shortcut, dictionary);
                             var item = list[from]; list.RemoveAt(from); list.Insert(to, item);
                             _store.Save(WithProfiles(shown, list), shown.Revision);
                             Saved($"「{item.Name}」已移到第 {to + 1} 位。");

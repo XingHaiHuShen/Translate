@@ -61,9 +61,14 @@ internal sealed partial class TranslationPage : ContentPage
             }
             if (s.Result is { } result)
             {
-                body.Add(UiCard.Label($"译文 · {UiText.Target(s.Target!.Value)} · {result.Source}", true));
-                body.Add(UiCard.Plain(result.Text));
-                if (!s.Busy) actions.Add(UiCard.Button("copy", "复制译文"));
+                bool dictionary = result.Senses is { Count: > 0 };
+                body.Add(UiCard.Label($"{(dictionary ? "释义" : "译文")} · {UiText.Target(s.Target!.Value)} · {result.Source}", true));
+                if (dictionary)
+                {
+                    foreach (var sense in result.Senses!) body.Add(UiCard.Plain(sense));
+                }
+                else body.Add(UiCard.Plain(result.Text));
+                if (!s.Busy) actions.Add(UiCard.Button("copy", dictionary ? "复制释义" : "复制译文"));
                 if (!s.Busy)
                 {
                     var others = offered = _runtime.AvailableEngines.Where(e => e.Id != result.EngineId).ToArray();

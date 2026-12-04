@@ -7,7 +7,11 @@ public enum UiTarget { English, SimplifiedChinese }
 public enum UiHomeMode { Hidden, Manual, Automatic, LongText, ChooseDirection }
 
 public sealed record UiHomeQuery(string Text, UiHomeMode Mode, UiTarget? Target);
-public sealed record UiTranslation(bool Success, string Text, string EngineId, string Source, string Error);
+public sealed record UiTranslation(bool Success, string Text, string EngineId, string Source, string Error)
+{
+    // Optional dictionary display rows. Text remains the complete clipboard value.
+    public IReadOnlyList<string>? Senses { get; init; }
+}
 // Captured when a button is displayed. Profile contains nonsecret immutable values only.
 public sealed record UiEngine(string Id, string Name, Guid Revision = default, EngineProfile? Profile = null)
 {

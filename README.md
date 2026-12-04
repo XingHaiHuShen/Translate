@@ -2,7 +2,7 @@
 
 在 Windows PowerToys 命令面板里中英互译。输入原文后，选中翻译项按回车。也可开启首页预览，直接查看、复制译文。支持百度、兼容 Chat Completions 的 AI 服务和 Edge 本地翻译。
 
-Translate 采用 [MIT 许可证](LICENSE)。PowerToys 模板的版权声明见[第三方声明](THIRD-PARTY-NOTICES.md)。
+Translate 的代码采用 [MIT 许可证](LICENSE)。随包提供的双语词库按各自许可分发，详见[词库来源与许可](src/Translate.Core/Data/ATTRIBUTION.md)和[第三方声明](THIRD-PARTY-NOTICES.md)。
 
 ## 第一次使用
 
@@ -29,6 +29,7 @@ Translate 采用 [MIT 许可证](LICENSE)。PowerToys 模板的版权声明见[�
 ```powershell
 dotnet run --project tests/Translate.InputTests -c Release
 dotnet run --project tests/Translate.EngineTests -c Release
+dotnet run --project tests/Translate.WordTests -c Release
 dotnet run --project tests/Translate.UiTests -c Release
 dotnet run --project tests/Translate.SettingsTests -c Release
 dotnet run --project tests/Translate.EdgeTests -c Release
@@ -46,7 +47,7 @@ dotnet run --project tests/Translate.HostTests -c Release
 | --- | --- |
 | 打开命令面板，或搜索扩展名「翻译」 | 扩展只提供一个固定的「翻译」入口。所有引擎的配置和测速都放在扩展设置里。单独搜索「翻译」优先作为查找入口处理，要翻译这个词也可以在翻译页输入。 |
 | 在首页输入 `See you tomorrow.` | 开启「自动预览」后，首页可显示译文「明天见」。副标题显示翻译方向和引擎。选中这行按回车，即可复制完整译文。 |
-| 自己决定哪些词要翻译 | 选「手动翻译」。普通搜索词只在选中「翻译此文本」并按回车后发送。开启快捷写法后，可用 `tr 明天见` 直接预览。单独的 `tr` 或 `tree` 不会触发快捷翻译。 |
+| 自己决定哪些词要翻译 | 选「手动翻译」。选中「翻译此文本」并按回车才开始查词或翻译。开启快捷写法后，可用 `tr 明天见` 直接预览。单独的 `tr` 或 `tree` 不会触发快捷翻译。 |
 | 查看长文或切换方向 | 在「更多」中选「查看全文」，或选择目标语言。全文页可编辑原文、复制译文。 |
 
 默认使用「手动翻译」。启用「自动预览」后，输入停顿约 600 毫秒就会发起翻译，普通搜索词也可能发给云端引擎。清空、改词或取消会停止旧查询。空输入、单独的网址或文件路径会跳过。扩展不保存翻译历史，密钥存于 Windows 凭据管理器，日志不记原文、译文和密钥。
@@ -56,6 +57,12 @@ dotnet run --project tests/Translate.HostTests -c Release
 **粘贴长文。** 超过 300 个 Unicode 字符或达到四行时，首页显示「查看全文」。进入全文页点「翻译」才发送。扩展会跳过容纳不下全文的引擎。如果全部超限，会提示分段。
 
 微软的[首页回退命令接口](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/microsoft-commandpalette-extensions/icommandprovider_fallbackcommands)支持扩展响应首页输入。[内置计算器](https://github.com/microsoft/PowerToys/blob/v0.102.3290/src/modules/cmdpal/ext/Microsoft.CmdPal.Ext.Calc/Pages/FallbackCalculatorItem.cs#L42-L80)已有在结果行显示计算结果和提供复制动作的实现。Translate 先显示本地的「正在翻译」，再异步更新同一行。回退项的分组、顺序和是否显示受 [PowerToys 设置](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/settings)影响。回车执行当前选中项，翻译行不保证排在首位。
+
+## 查一个词的多个含义
+
+输入一个收录的词，扩展会先查本地词典。例如 `bank` 可查到「银行」「河岸」等意思。首页最多预览三条，打开「查看全文」可逐条阅读，选「复制释义」可复制全部。词库只收录一条释义时就显示一条。
+
+查词支持英汉和汉英两个方向，命中后无需 API 密钥，也不会把原文发给翻译引擎。输入 `river bank`、完整句子或未收录的词，会沿用原来的引擎顺序。若想为当前单词换一种译法，可在「更多」中选择引擎重译。也可在「首页与排序」关闭「单词优先查本地词典」，恢复所有输入都用引擎翻译。
 
 ## 简体中文与英文怎样互译
 
@@ -90,7 +97,7 @@ dotnet run --project tests/Translate.HostTests -c Release
 
 AI 密钥绑定到具体配置及其服务的协议、域名和端口。两个配置即使使用同一服务，也各自填写密钥。更换服务时先保存地址，再为新服务填写密钥。结果标注实际使用的配置和模型。
 
-用户可以启停引擎、调整顺序。每次从最高优先级的已配置、已启用引擎开始，**依次尝试，首个可用译文返回后立即停止**。比如百度限流、DeepSeek 成功，本次到此结束，结果标注 DeepSeek。如果没有可用配置，提示用户设置其中一家。下次翻译仍尊重用户的排序。设置页列出哪些服务可能依次收到同一段原文，测速结果不会改变顺序。
+需要调用引擎翻译时，扩展会从最高优先级的已启用、已配置引擎开始，**按顺序尝试，得到可用译文就停止**。本地词典未收录的词也遵循这一顺序。测速和单次重译都不会改变排序。
 
 每家在单次翻译中最多尝试一次，各有独立的超时限制。鉴权失败、额度用尽、限流、网络错误、空译文或明确截断均记录简短原因，再试下一家。成功判定要检查服务是否交付完整译文。专有名词在两种语言中拼写相同也可能正确。全部失败则保留原文，展示各家原因、重试和配置入口。发生超时后服务端仍可能计费。
 

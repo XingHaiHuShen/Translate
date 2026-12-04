@@ -23,7 +23,7 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
     private bool _testing = false, _checking = false, _confirmDelete;
     private string _report = "", _edgeStatus = "尚未检查语言包。";
     private string? _aiId;
-    private (string Mode, string Shortcut)? _homeDraft;
+    private (string Mode, bool Shortcut, bool Dictionary)? _homeDraft;
 
     public EmbeddedSettingsPage(TranslationService service) : this(service, ConfigurationStore.Current,
         ct => EdgeLocal.EdgeTranslator.Shared.CheckAsync(ct), ct => EdgeLocal.EdgeTranslator.Shared.PrepareAsync(ct))
@@ -121,7 +121,8 @@ public sealed partial class EmbeddedSettingsPage : ContentPage
                 body.Add(Heading("首页翻译"));
                 body.Add(Choice("mode", "翻译时机", _homeDraft?.Mode ?? (config.AutoPreview ? "auto" : "manual"), ("manual", "手动翻译"), ("auto", "自动预览")));
                 body.Add(UiCard.Label("自动预览可能将普通搜索词发给云端引擎。"));
-                body.Add(Toggle("shortcut", "输入「tr 原文」直接翻译", _homeDraft is { } d ? d.Shortcut == "on" : config.ShortcutEnabled));
+                body.Add(Toggle("shortcut", "输入「tr 原文」直接翻译", _homeDraft?.Shortcut ?? config.ShortcutEnabled));
+                body.Add(Toggle("dictionary", "单词优先查本地词典", _homeDraft?.Dictionary ?? config.DictionaryEnabled));
                 body.Add(Heading("引擎优先级"));
                 body.Add(UiCard.Label("引擎失败时，按顺序将原文交给下一个已启用的引擎。排序立即生效。"));
                 for (int i = 0; i < list.Length; i++)

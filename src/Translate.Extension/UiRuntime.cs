@@ -49,22 +49,34 @@ internal sealed class UiRuntime : ITranslateUiRuntime
         return new(true, "等待输入", "Mock", "本机模拟", "");
 #else
         var lang = target == UiTarget.English ? TargetLanguage.English : TargetLanguage.SimplifiedChinese;
+        return await ResolveAsync(ConfigurationStore.Load(), SharedService, text, lang, selectedEngine, token).ConfigureAwait(false);
+#endif
+    }
+
+    internal static async Task<UiTranslation> ResolveAsync(ExtensionConfig current, TranslationService service, string text,
+        TargetLanguage lang, UiEngine? selectedEngine, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // A deliberate one-time engine selection always bypasses the dictionary.
+        if (selectedEngine is null && current.DictionaryEnabled && WordDictionary.Lookup(text, lang) is { } word)
+        {
+            token.ThrowIfCancellationRequested();
+            return new(true, string.Join(Environment.NewLine, word.Senses), "dictionary.local", word.Source, "") { Senses = word.Senses };
+        }
         try
         {
             TranslationResult r;
-            if (selectedEngine is null) r = await SharedService.TranslateAsync(text, lang, token).ConfigureAwait(false);
+            if (selectedEngine is null) r = await service.TranslateAsync(text, lang, token).ConfigureAwait(false);
             else
             {
-                var current = ConfigurationStore.Load();
                 if (!selectedEngine.Matches(current.Revision, current.Engines.GetProfiles().FirstOrDefault(p => p.Id == selectedEngine.Id)))
                     return new(false, "", "", "", UiEngine.ChangedMessage);
                 // Pin the already checked snapshot: a simultaneous second save cannot rewrite the recipient.
-                r = await SharedService.OnlySnapshotAsync(selectedEngine.Id, current.Engines, text, lang, token).ConfigureAwait(false);
+                r = await service.OnlySnapshotAsync(selectedEngine.Id, current.Engines, text, lang, token).ConfigureAwait(false);
             }
             return new(true, r.Text, r.InstanceId, r.Source, "");
         }
         catch (TranslationException e) { return new(false, "", "", "", e.Message); }
-#endif
     }
     private readonly Lazy<IContentPage> _settingsPage = new(() => new EmbeddedSettingsPage(SharedService));
     public IContentPage CreateSettingsPage() => _settingsPage.Value;

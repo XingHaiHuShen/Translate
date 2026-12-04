@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CommandPalette.Extensions;
 using Microsoft.CommandPalette.Extensions.Toolkit;
 
@@ -70,6 +71,35 @@ internal sealed partial class TranslationFallback : FallbackCommandItem
         }));
     }
 
+    // Limit each entry separately so a long first definition cannot hide the next meaning.
+    private static string PreviewSenses(IReadOnlyList<string> senses)
+    {
+        var visible = senses.Select(sense =>
+        {
+            var text = string.Join(" ", sense.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            // Keep full labels and synonym groups in the editor and on the clipboard.
+            int label = text.IndexOf(" · ", StringComparison.Ordinal);
+            if (label > 0 && text[..label] is "名词" or "动词" or "形容词" or "副词" or "代词" or "介词" or "连词" or "冠词" or "感叹词" or "数词")
+            {
+                text = text[(label + 3)..];
+                int synonym = text.IndexOf('、');
+                if (senses.Count > 1 && synonym > 0 && text.AsSpan(0, synonym).IndexOfAny('（', '(') < 0)
+                    text = text[..synonym];
+            }
+            int dot = text.IndexOf('.');
+            if (dot is > 0 and <= 6 && text[..dot] is "n" or "v" or "vt" or "vi" or "adj" or "a" or "adv" or "ad" or "prep" or "pron" or "conj" or "art" or "int" or "interj" or "num" or "aux" or "abbr")
+            {
+                var gloss = text[(dot + 1)..].TrimStart();
+                if (gloss.Length > 0) text = gloss;
+            }
+            var graphemes = StringInfo.ParseCombiningCharacters(text);
+            int limit = senses.Count == 1 ? 44 : 18;
+            return graphemes.Length <= limit ? text : text[..graphemes[limit]] + "…";
+        }).Distinct(StringComparer.Ordinal).Take(3).ToArray();
+        var preview = string.Join(" · ", visible);
+        return senses.Count > visible.Length ? $"{preview} …（共 {senses.Count} 条）" : preview;
+    }
+
     private void Render()
     {
         lock (_gate)
@@ -86,12 +116,13 @@ internal sealed partial class TranslationFallback : FallbackCommandItem
             }
             else if (s.Result is { } result)
             {
-                Command = Guard("复制译文", session, () =>
+                var senses = result.Senses is { Count: > 0 };
+                Command = Guard(senses ? "复制释义" : "复制译文", session, () =>
                 {
                     var now = session.Read();
                     return !now.Busy && ReferenceEquals(now.Result, result) ? _runtime.Copy(result.Text) : CommandResult.KeepOpen();
                 });
-                Title = result.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)) ?? result.Text;
+                Title = senses ? PreviewSenses(result.Senses!) : result.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)) ?? result.Text;
                 Subtitle = UiText.Direction(s.Target!.Value) + " · " + result.Source
                     + (s.Message.Length == 0 ? "" : " · " + s.Message);
                 foreach (var other in _runtime.AvailableEngines.Where(e => e.Id != result.EngineId))
@@ -115,7 +146,7 @@ internal sealed partial class TranslationFallback : FallbackCommandItem
             {
                 Command = Guard("翻译", session, () => { if (session.Read().Result is null) session.Begin(); return CommandResult.KeepOpen(); });
                 Title = s.Message.Length == 0 ? "翻译此文本" : "重试翻译";
-                Subtitle = s.Message.Length == 0 ? "选中后回车发送" : s.Message;
+                Subtitle = s.Message.Length == 0 ? "选中后回车翻译" : s.Message;
             }
             if (_query.Mode != UiHomeMode.LongText && !s.Busy)
             {

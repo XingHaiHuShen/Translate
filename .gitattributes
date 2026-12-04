@@ -1,0 +1,3 @@
+# The importer verifies upstream license files byte-for-byte (including whitespace).
+src/Translate.Core/Data/*.txt -text whitespace=-trailing-space,-blank-at-eof
+src/Translate.Core/Data/*.tsv.gz binary

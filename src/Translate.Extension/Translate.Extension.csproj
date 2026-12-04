@@ -10,18 +10,19 @@
     <CsWinRTAotOptimizerEnabled>OptIn</CsWinRTAotOptimizerEnabled>
     <PublishTrimmed>false</PublishTrimmed>
     <DefineConstants Condition="'$(TranslateSimulated)' == 'true' and '$(Configuration)' == 'Debug'">$(DefineConstants);TRANSLATE_SIMULATED</DefineConstants>
-    <Version>0.2.1</Version>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Version>0.3.0</Version>
+    <PackageLicenseFile>THIRD-PARTY-NOTICES.md</PackageLicenseFile>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Translate.UiTests" />
     <PackageReference Include="Microsoft.CommandPalette.Extensions" Version="0.11.260520004" />
     <PackageReference Include="Microsoft.Windows.CsWinRT" Version="2.2.0" />
     <PackageReference Include="Shmuelie.WinRTServer" Version="2.1.1" />
     <ProjectReference Include="../Translate.Core/Translate.Core.csproj" />
     <EmbeddedResource Include="EdgeLocal/bridge.html" LogicalName="Translate.EdgeLocal.bridge.html" />
-    <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="../../THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../LICENSE;../../THIRD-PARTY-NOTICES.md" Link="%(Filename)%(Extension)" Pack="true" PackagePath="" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../Translate.Core/Data/ATTRIBUTION.md;../Translate.Core/Data/*.txt" Link="dictionary/%(Filename)%(Extension)" Pack="true" PackagePath="dictionary/" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets/*.png;AppxManifest.xml;Public/*.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

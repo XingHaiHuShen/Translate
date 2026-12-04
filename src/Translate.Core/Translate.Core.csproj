@@ -3,9 +3,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>THIRD-PARTY-NOTICES.md</PackageLicenseFile>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Translate.EngineTests" />
+    <InternalsVisibleTo Include="Translate.WordTests" />
+    <EmbeddedResource Include="Data/words-en-zh.tsv.gz;Data/words-zh-en.tsv.gz" LogicalName="Translate.Core.WordData.%(Filename)%(Extension)" />
+    <None Include="../../LICENSE;../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+    <None Update="Data/*.txt;Data/ATTRIBUTION.md" Pack="true" PackagePath="dictionary/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

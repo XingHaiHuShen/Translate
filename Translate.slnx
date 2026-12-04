@@ -10,5 +10,6 @@
     <Project Path="tests/Translate.InputTests/Translate.InputTests.csproj" />
     <Project Path="tests/Translate.SettingsTests/Translate.SettingsTests.csproj" />
     <Project Path="tests/Translate.UiTests/Translate.UiTests.csproj" />
+    <Project Path="tests/Translate.WordTests/Translate.WordTests.csproj" />
   </Folder>
 </Solution>

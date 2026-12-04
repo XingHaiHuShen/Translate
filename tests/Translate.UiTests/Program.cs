@@ -159,6 +159,65 @@ internal static class Program
         await Until(()=>home.Subtitle.Contains(UiEngine.ChangedMessage));
         Check(home.Title=="Entry retained" && runtime.Calls.Count==before+2,
             "old home-menu action rejects the changed settings revision without forwarding source text");
+        runtime.AvailableEngines = [new("A", "A"), new("B", "B")];
+        const string dictSource = "示例词典";
+        string[] bank = ["名词 · 银行、银行机构", "名词 · 河岸、湖岸", "v. 存款", "v. 使飞机倾斜"];
+        string bankClipboard = string.Join(Environment.NewLine, bank);
+        int start = runtime.Calls.Count;
+        Query("bank");
+        (await runtime.Call(start)).Dictionary(bank, bankClipboard, dictSource);
+        await Until(() => home.Title.Contains("银行") && home.Subtitle.Contains(dictSource));
+        Check(home.Title.StartsWith("银行 · 河岸 · 存款", StringComparison.Ordinal) &&
+              home.Title.Contains("共 4 条") && !home.Title.Contains("使飞机倾斜"),
+            "Home previews several meanings together and signals additional senses");
+        Primary().Invoke(null);
+        var dictPage = (IContentPage)Action("查看全文");
+        var sensesForm = Card(dictPage);
+        static string[] PlainRows(IFormContent card)
+        {
+            var payload = JsonNode.Parse(card.DataJson)!.AsObject();
+            return JsonNode.Parse(card.TemplateJson)!["body"]!.AsArray()
+                .Where(row => (string?)row?["type"] == "RichTextBlock")
+                .Select(row => payload[((string)row!["inlines"]![0]!["text"]!)[2..^1]]!.ToString()).ToArray();
+        }
+        Check(PlainRows(sensesForm).SequenceEqual(bank), "dictionary full page shows every original sense as its own literal row with POS");
+        Check(runtime.Clipboard == bankClipboard, "Home copies every dictionary sense, including the one omitted by the preview");
+        sensesForm.SubmitForm("""{"source":"bank","direction":"auto"}""", """{"action":"copy"}""");
+        Check(runtime.Clipboard == bankClipboard && runtime.Calls.Count == start + 1,
+            "full-page copy reuses the complete multiline dictionary result without a new request");
+
+        sensesForm.SubmitForm("""{"source":"bank","retryEngine":"B","direction":"auto"}""", """{"action":"retry-selected"}""");
+        var dictionaryRetry = await runtime.Call(start + 1);
+        Check(dictionaryRetry.Selection?.Id == "B" && dictionaryRetry.Source == "bank", "explicit retranslation of a dictionary entry targets only the chosen engine");
+        dictionaryRetry.Fail();
+        await Until(() => home.Subtitle.Contains("failed"));
+        Check(home.Subtitle.Contains(dictSource) && PlainRows(Card(dictPage)).Take(bank.Length).SequenceEqual(bank),
+            "failed retranslation retains full dictionary senses and dictionary attribution");
+        ((IInvokableCommand)Action("用B重译")).Invoke(null);
+        var recovered = await runtime.Call(start + 2);
+        recovered.Succeed("另一份译文");
+        await Until(() => home.Title == "另一份译文");
+        Check(home.Subtitle.Contains("B") && PlainRows(Card(dictPage)).SequenceEqual(["另一份译文"]),
+            "successful explicit retranslation replaces dictionary rows with the selected engine's plain translation");
+
+        Query("photosynthesis");
+        (await runtime.Call(start + 3)).Dictionary(["n. 光合作用"], "n. 光合作用", dictSource);
+        await Until(() => home.Title == "光合作用");
+        Check(PlainRows(Card((IContentPage)Action("查看全文"))).SequenceEqual(["n. 光合作用"]),
+            "a single-sense entry displays one meaning without invented alternatives");
+
+        Query("longsense");
+        var longGloss = new string('词', 17) + "👩‍🔬" + "附加内容";
+        (await runtime.Call(start + 4)).Dictionary(["n. " + longGloss, "v. 次义"], "n. " + longGloss + "\nv. 次义", dictSource);
+        await Until(() => home.Title.Contains("次义"));
+        Check(home.Title == new string('词', 17) + "👩‍🔬… · 次义", "a lengthy first meaning is shortened at a grapheme boundary without hiding the next meaning");
+
+        Query("simulation");
+        (await runtime.Call(start + 5)).Succeed("等待输入");
+        await Until(() => home.Title == "等待输入");
+        Check(PlainRows(Card((IContentPage)Action("查看全文"))).SequenceEqual(["等待输入"]),
+            "simulated plain replies retain their text and ordinary full-page rendering");
+        await WordRoutingChecks.RunAsync(Check);
         Console.WriteLine($"{_passed} UI contract checks passed.");
     }
 
@@ -221,5 +280,7 @@ internal sealed record Pending(string Source, UiTarget Target, string Engine, Ui
 {
     public TaskCompletionSource<UiTranslation> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public void Succeed(string reply) => Completion.SetResult(new(true, reply, Engine, Engine, ""));
+    public void Dictionary(IReadOnlyList<string> senses, string complete, string source) =>
+        Completion.SetResult(new UiTranslation(true, complete, "dictionary", source, "") { Senses = senses });
     public void Fail() => Completion.SetResult(new(false, "", Engine, Engine, "failed"));
 }

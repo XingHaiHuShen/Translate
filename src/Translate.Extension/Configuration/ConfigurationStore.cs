@@ -14,6 +14,7 @@ public sealed record ExtensionConfig
     public TranslationSettings Engines { get; init; } = new();
     public bool AutoPreview { get; init; }
     public bool ShortcutEnabled { get; init; }
+    public bool DictionaryEnabled { get; init; } = true;
 }
 
 // Only this non-secret snapshot is serialized. Secret updates never enter JSON.

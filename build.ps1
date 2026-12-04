@@ -42,6 +42,11 @@ foreach ($name in $licenseFiles) {
   $published = (Get-FileHash -LiteralPath (Join-Path $out $name)).Hash
   if ($original -ne $published) { throw "Published $name differs from the repository." }
 }
+foreach ($notice in 'ATTRIBUTION.md','CC-BY-SA-4.0.txt','Princeton-WordNet-LICENSE.txt','Chinese-Open-Wordnet-LICENSE.txt') {
+  $original = (Get-FileHash -LiteralPath (Join-Path $root "Translate.Core/Data/$notice")).Hash
+  $published = (Get-FileHash -LiteralPath (Join-Path $out "dictionary/$notice")).Hash
+  if ($original -ne $published) { throw "Published dictionary notice differs: $notice." }
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\Register-Translate.ps1') -Destination $out
 if($Register){
   & (Join-Path $out 'Register-Translate.ps1')

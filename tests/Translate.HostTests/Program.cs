@@ -198,6 +198,8 @@ internal static class Program
         if (ids.Contains("mode") && ids.Contains("shortcut"))
         {
             current = "home";
+            Check(inputs.Any(x => Prop(x, "id") == "dictionary" && Prop(x, "type") == "Input.Toggle"),
+                "Embedded settings offer local dictionary lookup");
             Check(!ids.Contains("order") && (!ids.Contains("moveId") || ids.Contains("movePosition")
                 && buttons.Contains("move") && buttons.Any(x => x.StartsWith("up/")) && buttons.Any(x => x.StartsWith("down/"))),
                 "Priority editor exposes instance moves instead of a preset order");
