@@ -51,7 +51,7 @@ internal static class Program
             var provider = extension.GetProvider(ProviderType.Commands).As<ICommandProvider>();
             Check(provider.Id == "translate", "CLSID activated an out-of-process Translate commands provider");
             var top = provider.TopLevelCommands();
-            Check(top is { Length: 1 } && top[0].Title == "翻译", "Exactly one fixed translation entry");
+            Check(top is [{ Title: "翻译", Subtitle: "" }], "Exactly one fixed entry titled 翻译 with an empty subtitle");
             var entry = top![0];
             Check(entry.Command.As<IContentPage>().GetContent().Length >= 1, "Fixed entry opens a full-text page without submitting input");
             var items = provider.FallbackCommands();

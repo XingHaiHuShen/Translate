@@ -27,7 +27,7 @@ internal static class Program
             c => ((ICommandContextItem)c).Title.Contains(text, StringComparison.Ordinal))).Command;
         static IFormContent Card(IContentPage page) => (IFormContent)page.GetContent().Single();
 
-        Check(provider.TopLevelCommands() is [{ Title: "翻译" }], "one fixed Home command");
+        Check(provider.TopLevelCommands() is [{ Title: "翻译", Subtitle: "" }], "one fixed Home command titled 翻译 with an empty subtitle");
         Query("");
         Check(home.Title == "", "empty query hides fallback");
 
